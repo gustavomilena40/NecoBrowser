@@ -19,3 +19,6 @@ tests/*.exe
 # Fora do Git (decisão de 2026-11-11)
 Sprites/
 graphify-out/
+
+# Android: o msbuild gera um .res vazio a cada build
+NecoBrowserMobile.res

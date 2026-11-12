@@ -74,6 +74,7 @@ uses
   System.Classes, System.IOUtils, System.JSON, System.Hash, System.Math,
   System.Net.HttpClient, System.Net.URLClient,
   {$IFDEF MSWINDOWS}Winapi.Windows,{$ENDIF}
+  {$IFDEF POSIX}Posix.Unistd, Posix.Stdio,{$ENDIF} // DeleteFile e RenameFile inline
   Neco.Core.Files, Neco.Core.Trace;
 
 var

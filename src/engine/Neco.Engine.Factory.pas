@@ -1,7 +1,8 @@
 ﻿unit Neco.Engine.Factory;
 
 { Escolhe a implementação do motor por plataforma.
-  Windows: WebView2. Android: fase 2 (WebView com JNI), ainda não implementado. }
+  Windows: WebView2. Android: fase 2 (WebView com JNI); até lá, o motor vazio
+  (Neco.Engine.Null), que não mostra página. }
 
 interface
 
@@ -46,6 +47,8 @@ uses
   System.SysUtils, System.IOUtils
 {$IFDEF MSWINDOWS}
   , FMX.Platform.Win, Neco.Engine.WebView2
+{$ELSE}
+  , Neco.Engine.Null
 {$ENDIF};
 
 procedure NecoEngineSetup(const AConfig: TNecoEngineConfig);
@@ -72,7 +75,7 @@ begin
 {$IFDEF MSWINDOWS}
   Result := NecoWV2CreateEngine(FormToHWND(AForm));
 {$ELSE}
-  raise ENotSupportedException.Create('Motor ainda não implementado nesta plataforma (fase 2).');
+  Result := TNecoNullEngine.Create;
 {$ENDIF}
 end;
 

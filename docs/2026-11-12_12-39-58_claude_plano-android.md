@@ -122,6 +122,26 @@ As mesmas do multi-janela:
 **Teste:** o APK instala, abre, mostra a Neco animando, gira a tela sem travar e fecha pelo
 botão voltar.
 
+### Resultado da Etapa 0 (2026-11-12, no totem)
+
+- **Como o APK é feito:** o `msbuild /t:Build;Deploy` do Delphi 13 faz tudo (`dccaarm64`,
+  `aapt2`, `dexer`, assinatura de depuração) a partir do `.dproj` e do `.deployproj`. Os dois
+  foram gerados a partir de um projeto Android feito pela IDE, só com Android64, permissões de
+  internet e de estado da rede, pacote `io.github.gustavomilena40.necobrowser`, mínimo API 26.
+  Saíram as bibliotecas Java do Google (Firebase, Play Services, anúncios, cobrança): o totem
+  não tem os serviços do Google. `bash tools/build_android.sh <etiqueta> [--install]`.
+- **Todo o `src` compila para Android64** (programa de sondagem com as units do
+  `NecoBrowser.dpr`), com 0 avisos e 0 dicas, depois de pôr `Posix.Unistd` e `Posix.Stdio` no
+  `uses` do `Updater` e da `AdExtension` (dicas H2443 de função inline).
+- **Roteiro:** instala, abre, a Neco anima e ri ao toque, a tela deitada recentraliza sem
+  reiniciar o app, e o botão voltar fecha.
+- **Medições de referência (build Debug):**
+  - APK: 10,3 MB;
+  - abertura a frio (`am start -W`): 1.662, 1.675 e 1.694 ms;
+  - memória parada, 30 s depois de abrir (`dumpsys meminfo`): PSS 108 MB, sendo 41 MB de
+    código (a `.so` de Debug), 26 MB de heap nativo, 20 MB de gráficos e 8 MB de heap Java.
+    A Release (Etapa 8) deve ter código menor.
+
 ## Etapa 1 — Prova técnica do motor (a etapa que decide o resto)
 
 Uma ponte Java mínima e uma página de verdade na tela, para responder às perguntas abaixo antes
