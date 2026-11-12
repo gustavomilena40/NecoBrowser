@@ -109,7 +109,6 @@
         <DCCReference Include="src\ui\Neco.UI.Neco.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Tab.pas"/>
         <DCCReference Include="src\ui\Neco.UI.MobileMain.pas"/>
-        <DCCReference Include="src\ui\Neco.UI.EngineTest.pas"/>
         <JavaReference Include="lib\necoweb.jar"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>

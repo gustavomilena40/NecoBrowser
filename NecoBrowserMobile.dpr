@@ -20,12 +20,10 @@ uses
   Neco.UI.Frame in 'src\ui\Neco.UI.Frame.pas',
   Neco.UI.Neco in 'src\ui\Neco.UI.Neco.pas',
   Neco.UI.Tab in 'src\ui\Neco.UI.Tab.pas',
-  Neco.UI.MobileMain in 'src\ui\Neco.UI.MobileMain.pas',
-  Neco.UI.EngineTest in 'src\ui\Neco.UI.EngineTest.pas';
+  Neco.UI.MobileMain in 'src\ui\Neco.UI.MobileMain.pas';
 
 begin
   Application.Initialize;
-  // PROVISÓRIO (etapa 2): os testes do motor no lugar da tela do celular.
-  Application.CreateForm(TFormEngineTest, FormEngineTest);
+  Application.CreateForm(TFormMobile, FormMobile);
   Application.Run;
 end.

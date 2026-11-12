@@ -207,6 +207,15 @@ O `INecoEngine` inteiro, sem mudar a interface. O que cada parte vira no Android
 - tema escuro e claro;
 - fechar a aba solta a memória da página.
 
+**Resultado (2026-11-12, no moto g56):** todos os testes passaram, menos "sem internet", que
+não dá para testar com o `adb` por Wi-Fi e fica para a Etapa 3. Os atalhos de teclado não
+funcionavam e foram corrigidos (`dispatchKeyEvent`). O modo escuro saiu diferente do previsto:
+vem do tema do Context do WebView, só pede `prefers-color-scheme` como no Windows, troca ao
+vivo, e não tem efeito abaixo do Android 13. Ao fechar abas, o Chromium segura uns 75 MB do
+renderer, que é um só para todas as abas. Relatório em
+`docs/2026-11-12_16-18-58_claude_relatorio-android-etapa2.md`. Para a Etapa 3: a página de erro
+da Neco cobre também o certificado inválido.
+
 ## Etapa 3 — A tela do celular (`Neco.UI.MobileMain.pas`)
 
 Uma tela nova, que reaproveita `TNecoTab`, painéis, tema, sprites e o `TNecoApp`. A
