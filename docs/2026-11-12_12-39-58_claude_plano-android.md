@@ -57,6 +57,37 @@ com a Neco.
 5. **Tablet:** fica de fora agora (usa a tela do celular esticada), ou entra depois com uma tela
    própria.
 
+### Decisões tomadas (2026-11-12)
+
+1. **Aparelho de teste:** um totem Android sempre ligado por `adb` via Wi-Fi. Mínimo do app
+   continua **Android 8 (API 26)**.
+2. **Distribuição:** APK no GitHub Releases.
+3. **Barra:** endereço em cima, botões embaixo.
+4. **Projeto:** `NecoBrowserMobile.dproj` separado, mesmo `src`.
+5. **Tablet:** fora agora. O totem tem largura de 470 dp (abaixo de 600 dp), então a tela do
+   celular é a certa para ele.
+
+### O totem de teste (levantado pelo `adb` em 2026-11-12)
+
+- Gertec SK-210, Android 13 (API 33), `arm64-v8a` (mais 32 bits), 800×1280 em pé, densidade
+  272 (470×680 dp), 4 GB de RAM, 20 GB livres.
+- **Sem Play Store nem serviços do Google.** O WebView é o `com.android.webview` do AOSP,
+  **versão 101**, e não atualiza sozinho. O Chrome 111 está instalado (serve para comparar).
+- **Consequências para o plano:**
+  - Todo recurso novo do WebView é conferido na hora (`WebViewFeature.isFeatureSupported` ou
+    `SDK_INT`) e tem plano B. A Etapa 1 testa no totem o modo escuro (`setAlgorithmicDarkeningAllowed`
+    no WebView 101) e a Etapa 7 o `addDocumentStartJavaScript`.
+  - Sem preenchimento automático do Google: no totem, `SetAutofill` não tem efeito visível.
+  - Os testes que pedem outro app (link do WhatsApp, compartilhar) usam `adb shell am start`
+    com a intent equivalente. Girar a tela usa `settings put system user_rotation`; ir para o
+    fundo usa `input keyevent KEYCODE_HOME`.
+  - Alvo **Android64** só (o totem é arm64).
+  - No totem só mexo no pacote do NecoBrowser: instalar, abrir, medir e desinstalar.
+- **Segundo aparelho, com Google:** o usuário pode ligar um quando for preciso. Etapas 0 a 6 no
+  totem; o aparelho com Google entra na Etapa 7 (YouTube no WebView atual) e na Etapa 9
+  (modo escuro, preenchimento automático e bateria contra o Chrome). Peço antes se algo só ele
+  responder.
+
 ## Regras da execução
 
 As mesmas do multi-janela:
