@@ -247,6 +247,20 @@ Uma tela nova, que reaproveita `TNecoTab`, painéis, tema, sprites e o `TNecoApp
 - tema escuro e claro;
 - botão voltar em cada situação.
 
+**Resultado (2026-11-12, no moto g56):** todos os testes passaram.
+- O app passou a nascer no primeiro OnShow da tela: no Android o `Run` volta na hora, e o dpr
+  liberava o app antes.
+- O Skia foi ligado no celular, e o APK foi de 11,6 MB para 20,6 MB.
+- O motor ganhou foto da página, "baixar endereço" e toque longo.
+- A página de erro se ajusta ao celular e cobre o certificado inválido.
+
+Pendências:
+- o traço do campo de endereço (TEdit), que vai para uma etapa intermediária com projeto de
+  teste próprio;
+- a cor da barra de status, que o Android 15 ignora.
+
+Relatório em `docs/2026-11-12_17-17-32_claude_relatorio-android-etapa3.md`.
+
 ## Etapa 4 — O app no ciclo de vida do Android
 
 - **Gravar sempre:** sessão, favoritos, histórico e configurações gravam quando o app vai para

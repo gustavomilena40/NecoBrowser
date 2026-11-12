@@ -233,7 +233,11 @@ begin
   Section('Aparência');
   for T := Low(TNecoTheme) to High(TNecoTheme) do
     FTheme[T] := Option(False, CThemeTitle[T], '');
+  // O celular não tem barra de favoritos, nem atualiza um exe, nem se registra como o
+  // Windows: essas linhas ficam de fora (os campos ficam nil).
+  {$IFNDEF ANDROID}
   FBar := Option(True, 'Mostrar a barra de favoritos', 'logo abaixo do endereço (Ctrl+Shift+B)');
+  {$ENDIF}
 
   Section('Ao abrir');
   FSession := Option(True, 'Reabrir as abas da última vez', 'senão, abre a página inicial');
@@ -245,6 +249,10 @@ begin
   Section('Formulários e senhas');
   FForms := Option(True, 'Lembrar o que eu digito em formulários',
     'nome, e-mail, endereço: sugere de novo na próxima vez');
+  {$IFDEF ANDROID}
+  FPasswords := Option(True, 'Oferecer para salvar senhas',
+    'pelo preenchimento automático do Android');
+  {$ELSE}
   FPasswords := Option(True, 'Oferecer para salvar senhas',
     'guardadas cifradas no seu usuário do Windows');
 
@@ -254,9 +262,14 @@ begin
 
   Section('Atualizações');
   FAutoUpdate := Option(True, 'Atualizar automaticamente', 'procura versão nova ao abrir');
+  {$ENDIF}
 
   Section('Neco-Arc');
+  {$IFDEF ANDROID}
+  FNeco := Option(True, 'Mostrar a Neco', 'na barra de baixo, nos painéis e na página de erro');
+  {$ELSE}
   FNeco := Option(True, 'Mostrar a Neco', 'na faixa de abas, nos painéis e na página de erro');
+  {$ENDIF}
   Stage := TLayout.Create(Self);
   Stage.Height := 120;
   Stage.HitTest := False;
@@ -367,22 +380,27 @@ begin
   for T := Low(TNecoTheme) to High(TNecoTheme) do
     FTheme[T].Checked := FSettings.Theme = T;
   FBlocker.Checked := FSettings.BlockerEnabled;
-  FBar.Checked := FSettings.ShowBookmarkBar;
+  if FBar <> nil then
+    FBar.Checked := FSettings.ShowBookmarkBar;
   FSession.Checked := FSettings.RestoreSession;
   FForms.Checked := FSettings.FormAutofill;
   FPasswords.Checked := FSettings.SavePasswords;
   FNeco.Checked := FSettings.NecoShown;
-  FAutoUpdate.Checked := FSettings.AutoUpdate;
+  if FAutoUpdate <> nil then
+    FAutoUpdate.Checked := FSettings.AutoUpdate;
   FNecoSprite.Repaint;
 end;
 
 procedure TNecoSettingsPanel.SetUpdateInfo(const AText: string);
 begin
-  FAutoUpdate.SubText := AText;
+  if FAutoUpdate <> nil then
+    FAutoUpdate.SubText := AText;
 end;
 
 procedure TNecoSettingsPanel.SetDefaultBrowser(AIsDefault: Boolean);
 begin
+  if FDefaultBrowser = nil then
+    Exit;
   FDefaultBrowser.Checked := AIsDefault;
   if AIsDefault then
     FDefaultBrowser.SubText := 'é o padrão: links de outros programas abrem aqui'

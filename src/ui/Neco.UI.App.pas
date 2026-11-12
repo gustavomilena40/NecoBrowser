@@ -192,6 +192,10 @@ end;
 
 const
   CClosedMax = 25;
+  // O que só existe no Windows: a extensão uBOL é do WebView2, e o celular se atualiza
+  // pelo APK (etapa 8), não pela troca do exe.
+  CHasAdExtension = {$IFDEF ANDROID}False{$ELSE}True{$ENDIF};
+  CHasExeUpdater = {$IFDEF ANDROID}False{$ELSE}True{$ENDIF};
 
 { TNecoApp }
 
@@ -622,7 +626,8 @@ var
   P: string;
 begin
   // Só o processo dono da sessão: dois processos não baixam nem trocam o exe juntos.
-  if not FSessionOwner then
+  // No celular o app se atualiza pelo APK (etapa 8), não pela troca do exe.
+  if not FSessionOwner or not CHasExeUpdater then
     Exit;
   FUpdater := TNecoUpdater.Create(FSettings.UpdateDir);
   NecoCleanupOldExe(ParamStr(0));
@@ -719,7 +724,8 @@ end;
 procedure TNecoApp.StartAdExtension;
 begin
   // Só o processo dono da sessão baixa e troca versões: o perfil do motor é um só.
-  if FSessionOwner then
+  // A extensão é do WebView2: no celular o bloqueio é só pela lista (FAdExt fica nil).
+  if FSessionOwner and CHasAdExtension then
   begin
     FAdExt := TNecoAdExtension.Create(TPath.Combine(FSettings.WebDataDir, 'extensoes'));
     FAdFolder := FAdExt.CurrentFolder;

@@ -38,6 +38,7 @@
         <DCC_K>false</DCC_K>
         <DCC_Namespace>System;Xml;Data;Datasnap;Web;Soap;$(DCC_Namespace)</DCC_Namespace>
         <DCC_UnitSearchPath>src\core;src\engine;src\ui;$(DCC_UnitSearchPath)</DCC_UnitSearchPath>
+        <DCC_Define>SKIA;$(DCC_Define)</DCC_Define>
         <AUP_INTERNET>true</AUP_INTERNET>
         <AUP_ACCESS_NETWORK_STATE>true</AUP_ACCESS_NETWORK_STATE>
         <Icon_MainIcon>$(BDS)\bin\delphi_PROJECTICON.ico</Icon_MainIcon>
@@ -97,17 +98,32 @@
         <DCCReference Include="src\core\Neco.Core.Trace.pas"/>
         <DCCReference Include="src\core\Neco.Core.Url.pas"/>
         <DCCReference Include="src\core\Neco.Core.Files.pas"/>
-        <DCCReference Include="src\core\Neco.Core.Settings.pas"/>
         <DCCReference Include="src\core\Neco.Core.Blocklist.pas"/>
+        <DCCReference Include="src\core\Neco.Core.Bookmarks.pas"/>
+        <DCCReference Include="src\core\Neco.Core.History.pas"/>
+        <DCCReference Include="src\core\Neco.Core.Settings.pas"/>
+        <DCCReference Include="src\core\Neco.Core.Favicons.pas"/>
+        <DCCReference Include="src\core\Neco.Core.Updater.pas"/>
+        <DCCReference Include="src\core\Neco.Core.AdExtension.pas"/>
         <DCCReference Include="src\engine\Neco.Engine.Intf.pas"/>
         <DCCReference Include="src\engine\Neco.Engine.Null.pas"/>
         <DCCReference Include="src\engine\Neco.Engine.Factory.pas"/>
         <DCCReference Include="src\engine\Neco.Engine.AndroidBridge.pas"/>
         <DCCReference Include="src\engine\Neco.Engine.AndroidWebView.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Theme.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.Tab.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Frame.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Neco.pas"/>
-        <DCCReference Include="src\ui\Neco.UI.Tab.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.SidePanel.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.Downloads.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.Bookmarks.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.Settings.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.ErrorView.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.History.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.DefaultBrowser.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.Shortcuts.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.Instance.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.App.pas"/>
         <DCCReference Include="src\ui\Neco.UI.MobileMain.pas"/>
         <JavaReference Include="lib\necoweb.jar"/>
         <BuildConfiguration Include="Base">

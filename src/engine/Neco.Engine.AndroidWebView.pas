@@ -77,6 +77,8 @@ type
     FNavigating: Boolean;
     FNavError: TNecoNavError;
     FDark: Boolean;
+    // Site do ícone que a aba mostra ('' = nenhum).
+    FIconHost: string;
     procedure Event(AKind: Integer; const AText: string; AValue: Integer);
     function Key(AKeyCode, AMeta: Integer): Boolean;
     procedure FireReady;
@@ -106,6 +108,8 @@ type
     procedure OpenTaskManager;
     procedure Close;
     procedure SetParentWindow(AWnd: NativeUInt);
+    procedure CapturePreview(AMaxWidth: Integer; const ADone: TNecoCaptureProc);
+    procedure DownloadUrl(const AUrl: string);
     procedure SetRequestFilter(const AValue: TNecoRequestFilter);
     procedure PauseForBackground;
     procedure ResumeFromBackground;
@@ -155,6 +159,15 @@ var
   GKeys: TKeyMapping;
   GAppEventsId: TMessageSubscriptionId;
   GBackground: Boolean;
+
+function HostOf(const AUrl: string): string;
+begin
+  try
+    Result := TURI.Create(AUrl).Host;
+  except
+    Result := '';
+  end;
+end;
 
 { Erros }
 
@@ -318,6 +331,7 @@ procedure TNecoAWEngine.Event(AKind: Integer; const AText: string; AValue: Integ
 var
   Cancel: Boolean;
   Err: TNecoNavError;
+  P: TArray<string>;
 begin
   if FClosed then
     Exit;
@@ -329,6 +343,14 @@ begin
       end;
     NWV_PAGE_STARTED:
       begin
+        // O WebView só avisa ícone novo; site sem ícone não avisa nada. Mudou de site: o
+        // ícone do anterior sai (o WebView2 avisa essa troca sozinho).
+        if (FIconHost <> '') and not SameText(HostOf(AText), FIconHost) then
+        begin
+          FIconHost := '';
+          if Assigned(FOnFavicon) then
+            FOnFavicon(Self, nil);
+        end;
         // O Android não deixa cancelar aqui: o cancelamento vira um Stop.
         FNavigating := True;
         FNavError := neNone;
@@ -372,11 +394,23 @@ begin
       if Assigned(FOnFullScreen) then
         FOnFullScreen(Self, AValue <> 0);
     NWV_FAVICON:
-      if Assigned(FOnFavicon) and (AText <> '') then
-        FOnFavicon(Self, TNetEncoding.Base64.DecodeStringToBytes(AText));
+      if AText <> '' then
+      begin
+        FIconHost := HostOf(GetUrl);
+        if Assigned(FOnFavicon) then
+          FOnFavicon(Self, TNetEncoding.Base64.DecodeStringToBytes(AText));
+      end;
     NWV_FOCUS:
       if Assigned(FOnGotFocus) then
         FOnGotFocus(Self);
+    NWV_CONTEXT:
+      begin
+        // link \n imagem
+        P := AText.Split([#10]);
+        SetLength(P, 2);
+        if Assigned(FOnContextMenu) and ((P[0] <> '') or (P[1] <> '')) then
+          FOnContextMenu(Self, P[0], P[1]);
+      end;
   end;
 end;
 
@@ -399,7 +433,9 @@ begin
   Result := False;
   if FClosed or not Assigned(FOnAcceleratorKey) then
     Exit;
-  if (AKeyCode >= CKeyA) and (AKeyCode <= CKeyZ) then
+  if AKeyCode = NWV_KEYCODE_BACK then
+    Vk := vkHardwareBack
+  else if (AKeyCode >= CKeyA) and (AKeyCode <= CKeyZ) then
     Vk := Ord('A') + AKeyCode - CKeyA
   else if (AKeyCode >= CKey0) and (AKeyCode <= CKey9) then
     Vk := Ord('0') + AKeyCode - CKey0
@@ -555,6 +591,29 @@ end;
 procedure TNecoAWEngine.SetParentWindow(AWnd: NativeUInt);
 begin
   // Uma tela só no Android.
+end;
+
+procedure TNecoAWEngine.CapturePreview(AMaxWidth: Integer; const ADone: TNecoCaptureProc);
+var
+  S: string;
+  B: TBytes;
+begin
+  // O Java desenha na hora (esta é a thread de interface): a foto volta já aqui.
+  B := nil;
+  if (FView <> nil) and not FClosed then
+  begin
+    S := JStringToString(FView.capture(AMaxWidth));
+    if S <> '' then
+      B := TNetEncoding.Base64.DecodeStringToBytes(S);
+  end;
+  if Assigned(ADone) then
+    ADone(B);
+end;
+
+procedure TNecoAWEngine.DownloadUrl(const AUrl: string);
+begin
+  if (FView <> nil) and not FClosed then
+    FView.download(StringToJString(AUrl));
 end;
 
 procedure TNecoAWEngine.SetRequestFilter(const AValue: TNecoRequestFilter);

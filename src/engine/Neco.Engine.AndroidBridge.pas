@@ -28,6 +28,9 @@ const
   NWV_FAVICON = 13;
   NWV_FOCUS = 14;
   NWV_EXTERNAL = 15;
+  NWV_CONTEXT = 16;
+  /// KeyEvent.KEYCODE_BACK: o botão voltar, repassado pelo onKey quando a página tem o foco.
+  NWV_KEYCODE_BACK = 4;
   /// Erro próprio do NecoWebView: certificado inválido.
   NWV_ERROR_SSL = -1000;
 
@@ -65,6 +68,11 @@ type
     {class} procedure resumeAll; cdecl;
     {class} function queryDownload(id: Int64): JString; cdecl;
     {class} procedure cancelDownload(id: Int64); cdecl;
+    {class} function openDownloaded(localUri: JString): Boolean; cdecl;
+    {class} procedure showDownloads; cdecl;
+    {class} function hasHardwareKeyboard: Boolean; cdecl;
+    {class} procedure toast(text: JString); cdecl;
+    {class} procedure toBack; cdecl;
   end;
 
   [JavaSignature('io/github/gustavomilena40/necobrowser/NecoWebView')]
@@ -88,6 +96,8 @@ type
     procedure resume; cdecl;
     procedure setDarkMode(dark: Boolean); cdecl;
     procedure exitFullScreen; cdecl;
+    function capture(maxWidth: Integer): JString; cdecl;
+    procedure download(url: JString); cdecl;
     procedure destroy; cdecl;
     function getUrl: JString; cdecl;
     function getTitle: JString; cdecl;
@@ -99,6 +109,12 @@ type
 
 /// Escreve no logcat (etiqueta NecoWeb).
 procedure NecoAndroidLog(const AText: string);
+/// Aviso curto do sistema no pé da tela (fica por cima da página).
+procedure NecoAndroidToast(const AText: string);
+/// Há teclado físico ligado?
+function NecoAndroidHardwareKeyboard: Boolean;
+/// Manda o app para o fundo, sem fechar.
+procedure NecoAndroidToBack;
 
 {$ENDIF}
 
@@ -112,6 +128,21 @@ uses
 procedure NecoAndroidLog(const AText: string);
 begin
   TJNecoWebView.JavaClass.log(StringToJString(AText));
+end;
+
+procedure NecoAndroidToast(const AText: string);
+begin
+  TJNecoWebView.JavaClass.toast(StringToJString(AText));
+end;
+
+function NecoAndroidHardwareKeyboard: Boolean;
+begin
+  Result := TJNecoWebView.JavaClass.hasHardwareKeyboard;
+end;
+
+procedure NecoAndroidToBack;
+begin
+  TJNecoWebView.JavaClass.toBack;
 end;
 
 procedure RegisterTypes;

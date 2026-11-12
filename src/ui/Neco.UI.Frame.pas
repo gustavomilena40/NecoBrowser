@@ -646,6 +646,11 @@ end;
 
 {$ELSE}
 
+{$IFDEF ANDROID}
+uses
+  Androidapi.Helpers, Androidapi.JNI.JavaTypes, Neco.Engine.AndroidBridge;
+{$ENDIF}
+
 procedure NecoFrameAttach(AForm: TCommonCustomForm; ATitleHeight: Single;
   const AHitTest: TNecoFrameHitTest; const AMaxHover: TProc<Boolean>; const AMaxClick: TProc);
 begin
@@ -736,6 +741,11 @@ end;
 
 procedure NecoShellOpen(const APath: string);
 begin
+  {$IFDEF ANDROID}
+  // APath é o endereço local do download (file:///...): o Java acha e abre pelo content://.
+  if not TJNecoWebView.JavaClass.openDownloaded(StringToJString(APath)) then
+    TJNecoWebView.JavaClass.showDownloads;
+  {$ENDIF}
 end;
 
 procedure NecoLaunch(const AExe, AParams: string);
@@ -744,6 +754,9 @@ end;
 
 procedure NecoShowInFolder(const APath: string);
 begin
+  {$IFDEF ANDROID}
+  TJNecoWebView.JavaClass.showDownloads;
+  {$ENDIF}
 end;
 
 {$ENDIF}

@@ -36,6 +36,8 @@ type
     procedure OpenTaskManager;
     procedure Close;
     procedure SetParentWindow(AWnd: NativeUInt);
+    procedure CapturePreview(AMaxWidth: Integer; const ADone: TNecoCaptureProc);
+    procedure DownloadUrl(const AUrl: string);
   end;
 
 implementation
@@ -133,6 +135,16 @@ begin
 end;
 
 procedure TNecoNullEngine.SetParentWindow(AWnd: NativeUInt);
+begin
+end;
+
+procedure TNecoNullEngine.CapturePreview(AMaxWidth: Integer; const ADone: TNecoCaptureProc);
+begin
+  if Assigned(ADone) then
+    ADone(nil);
+end;
+
+procedure TNecoNullEngine.DownloadUrl(const AUrl: string);
 begin
 end;
 

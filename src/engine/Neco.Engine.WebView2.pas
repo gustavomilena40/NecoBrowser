@@ -200,6 +200,8 @@ type
     procedure OpenTaskManager;
     procedure Close;
     procedure SetParentWindow(AWnd: NativeUInt);
+    procedure CapturePreview(AMaxWidth: Integer; const ADone: TNecoCaptureProc);
+    procedure DownloadUrl(const AUrl: string);
   end;
 
   TNecoWV2Download = class(TInterfacedObject, INecoDownload,
@@ -1602,6 +1604,18 @@ begin
   FController.Set_ParentWindow(wireHWND(W));
   FController.NotifyParentWindowPositionChanged;
   ApplyBounds;
+end;
+
+procedure TNecoWV2Engine.CapturePreview(AMaxWidth: Integer; const ADone: TNecoCaptureProc);
+begin
+  // A tela do Windows não usa foto da página (as abas ficam numa faixa, sem grade).
+  if Assigned(ADone) then
+    ADone(nil);
+end;
+
+procedure TNecoWV2Engine.DownloadUrl(const AUrl: string);
+begin
+  // No Windows o menu do botão direito do próprio WebView2 já baixa imagens e links.
 end;
 
 procedure TNecoWV2Engine.Close;

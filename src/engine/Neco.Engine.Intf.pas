@@ -51,6 +51,10 @@ type
   /// AKey é o código de tecla virtual (vkXxx de System.UITypes). AHandled = True consome a tecla.
   TNecoAcceleratorKeyEvent = procedure(Sender: TObject; AKey: Word; AShift: TShiftState;
     var AHandled: Boolean) of object;
+  /// Toque longo num link ou numa imagem (celular). ALinkUrl ou AImageUrl podem vir vazios.
+  TNecoContextMenuEvent = procedure(Sender: TObject; const ALinkUrl, AImageUrl: string) of object;
+  /// Foto da página (JPEG); vazia quando o motor não tira.
+  TNecoCaptureProc = reference to procedure(const AJpeg: TBytes);
   /// Recebe a URL de cada recurso pedido pela página; True = bloquear.
   /// Roda centenas de vezes por página: precisa ser O(1).
   TNecoRequestFilter = TFunc<string, Boolean>;
@@ -119,6 +123,12 @@ type
     /// Passa a página viva para outra janela (aba movida entre janelas): nada recarrega.
     /// AWnd é o handle nativo da janela nova (HWND no Windows).
     procedure SetParentWindow(AWnd: NativeUInt);
+    /// Foto da parte visível da página, com no máximo AMaxWidth pixels de largura (grade de
+    /// abas e menus do celular). ADone pode rodar antes de o método voltar. No Windows: vazia.
+    procedure CapturePreview(AMaxWidth: Integer; const ADone: TNecoCaptureProc);
+    /// Baixa o endereço como arquivo, como um download pedido pela página (OnDownloadStarting).
+    /// Usado pelo "baixar imagem" do celular; no Windows o menu do próprio motor já faz isso.
+    procedure DownloadUrl(const AUrl: string);
 
     function GetRequestFilter: TNecoRequestFilter;
     procedure SetRequestFilter(const AValue: TNecoRequestFilter);
@@ -148,6 +158,8 @@ type
     procedure SetOnFullScreen(const AValue: TNecoBoolEvent);
     function GetOnFavicon: TNecoBytesEvent;
     procedure SetOnFavicon(const AValue: TNecoBytesEvent);
+    function GetOnContextMenu: TNecoContextMenuEvent;
+    procedure SetOnContextMenu(const AValue: TNecoContextMenuEvent);
 
     property RequestFilter: TNecoRequestFilter read GetRequestFilter write SetRequestFilter;
     property OnReady: TNotifyEvent read GetOnReady write SetOnReady;
@@ -171,6 +183,9 @@ type
     property OnFullScreen: TNecoBoolEvent read GetOnFullScreen write SetOnFullScreen;
     /// Ícone do site (PNG) da página atual; chega depois da navegação.
     property OnFavicon: TNecoBytesEvent read GetOnFavicon write SetOnFavicon;
+    /// Toque longo num link ou numa imagem. Só o motor do celular avisa: no Windows o
+    /// próprio motor mostra o menu do botão direito.
+    property OnContextMenu: TNecoContextMenuEvent read GetOnContextMenu write SetOnContextMenu;
   end;
 
   /// Base com os campos de evento, para cada plataforma só implementar o motor.
@@ -190,6 +205,7 @@ type
     FOnGotFocus: TNotifyEvent;
     FOnFullScreen: TNecoBoolEvent;
     FOnFavicon: TNecoBytesEvent;
+    FOnContextMenu: TNecoContextMenuEvent;
     /// Zera todos os eventos (chamado no Close, antes de soltar o motor nativo).
     procedure ClearEvents;
   public
@@ -221,6 +237,8 @@ type
     procedure SetOnFullScreen(const AValue: TNecoBoolEvent);
     function GetOnFavicon: TNecoBytesEvent;
     procedure SetOnFavicon(const AValue: TNecoBytesEvent);
+    function GetOnContextMenu: TNecoContextMenuEvent;
+    procedure SetOnContextMenu(const AValue: TNecoContextMenuEvent);
   end;
 
 implementation
@@ -250,6 +268,7 @@ begin
   FOnGotFocus := nil;
   FOnFullScreen := nil;
   FOnFavicon := nil;
+  FOnContextMenu := nil;
 end;
 
 function TNecoEngineBase.GetRequestFilter: TNecoRequestFilter;
@@ -390,6 +409,16 @@ end;
 procedure TNecoEngineBase.SetOnFavicon(const AValue: TNecoBytesEvent);
 begin
   FOnFavicon := AValue;
+end;
+
+function TNecoEngineBase.GetOnContextMenu: TNecoContextMenuEvent;
+begin
+  Result := FOnContextMenu;
+end;
+
+procedure TNecoEngineBase.SetOnContextMenu(const AValue: TNecoContextMenuEvent);
+begin
+  FOnContextMenu := AValue;
 end;
 
 end.

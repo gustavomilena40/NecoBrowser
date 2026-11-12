@@ -8,7 +8,7 @@ interface
 
 uses
   System.SysUtils, System.Classes, System.Types,
-  FMX.Controls, FMX.Forms, FMX.Objects, FMX.StdCtrls,
+  FMX.Controls, FMX.Forms, FMX.Objects, FMX.StdCtrls, FMX.Graphics,
   Neco.Engine.Intf, Neco.Core.Blocklist;
 
 type
@@ -40,6 +40,7 @@ type
     FOnPageFocus: TNotifyEvent;
     FOnNavigated: TNecoTabUrlEvent;
     FOnFullScreen: TNecoTabBoolEvent;
+    FOnContextMenu: TNecoContextMenuEvent;
     FLazyUrl: string;
     FFavicon: TBytes;
     // 1 = já há um aviso de bloqueio na fila da thread principal (filtro fora dela).
@@ -62,6 +63,7 @@ type
     procedure EngineDownload(Sender: TObject; const ADownload: INecoDownload);
     procedure EngineKey(Sender: TObject; AKey: Word; AShift: TShiftState; var AHandled: Boolean);
     procedure EngineFocus(Sender: TObject);
+    procedure EngineContextMenu(Sender: TObject; const ALinkUrl, AImageUrl: string);
   public
     /// Elementos visuais da aba na faixa de abas (criados e liberados pelo form).
     Button: TRectangle;
@@ -73,6 +75,8 @@ type
     MemoryBytes: UInt64;
     /// Quantas abas dividem o processo com esta (1 = só ela).
     MemoryShared: Integer;
+    /// Foto da página para a grade de abas do celular (nil = ainda sem foto). A aba libera.
+    Preview: TBitmap;
     constructor Create(AForm: TCommonCustomForm; ABlocklist: TNecoBlocklist;
       const ABlockerOn: TFunc<Boolean>);
     destructor Destroy; override;
@@ -108,6 +112,8 @@ type
     /// Navegação principal concluída com sucesso (para o histórico).
     property OnNavigated: TNecoTabUrlEvent read FOnNavigated write FOnNavigated;
     property OnFullScreen: TNecoTabBoolEvent read FOnFullScreen write FOnFullScreen;
+    /// Toque longo num link ou numa imagem (só no celular). Sender é a aba.
+    property OnContextMenu: TNecoContextMenuEvent read FOnContextMenu write FOnContextMenu;
     /// Ícone (PNG) da página atual; vazio até o motor mandar.
     property Favicon: TBytes read FFavicon;
   end;
@@ -140,6 +146,7 @@ begin
   FEngine.RequestFilter := FilterRequest;
   FEngine.OnFullScreen := EngineFullScreen;
   FEngine.OnFavicon := EngineFavicon;
+  FEngine.OnContextMenu := EngineContextMenu;
 end;
 
 destructor TNecoTab.Destroy;
@@ -147,6 +154,7 @@ begin
   // Depois do Close nenhum filtro está rodando; sobra tirar da fila o aviso que já entrou.
   Close;
   TThread.RemoveQueuedEvents(BlockedQueued);
+  Preview.Free;
   inherited;
 end;
 
@@ -162,6 +170,7 @@ begin
   FOnPageFocus := nil;
   FOnNavigated := nil;
   FOnFullScreen := nil;
+  FOnContextMenu := nil;
   if FEngine <> nil then
   begin
     FEngine.Close;   // desliga os eventos e solta o motor nativo
@@ -220,6 +229,14 @@ begin
   Result := NecoFileUrlName(FUrl);
   if (Result <> '') and ((FTitle = '') or FTitle.Contains('%') or FTitle.StartsWith('file:', True)) then
     Exit;
+  // Página de erro: o título que o motor dá é o da página de erro dele ("Página da Web
+  // não disponível"); o nome do site diz mais.
+  if (FNavError <> neNone) and (FError = '') then
+  begin
+    Result := NecoExtractHost(FUrl);
+    if Result <> '' then
+      Exit;
+  end;
   // about:blank (aba nova, ou aba cuja navegação virou download) aparece como "Nova aba".
   if (FTitle <> '') and not SameText(FTitle, 'about:blank') then
     Result := FTitle
@@ -309,8 +326,10 @@ begin
   if ASuccess and Assigned(FOnNavigated) then
     FOnNavigated(Self, FUrl);
   // Só estes viram a página de erro com a Neco; certificado e o resto ficam com a
-  // página do próprio motor (que oferece o que fazer).
-  if not ASuccess and (AError in [neNotFound, neOffline, neTimeout, neRefused]) then
+  // página do próprio motor (que oferece o que fazer). O WebView do Android não tem página
+  // de certificado: lá ele também vira a da Neco.
+  if not ASuccess and (AError in [neNotFound, neOffline, neTimeout, neRefused
+    {$IFDEF ANDROID}, neCertificate{$ENDIF}]) then
   begin
     FNavError := AError;
     Changed(tcError);
@@ -358,6 +377,12 @@ procedure TNecoTab.EngineFocus(Sender: TObject);
 begin
   if Assigned(FOnPageFocus) then
     FOnPageFocus(Self);
+end;
+
+procedure TNecoTab.EngineContextMenu(Sender: TObject; const ALinkUrl, AImageUrl: string);
+begin
+  if Assigned(FOnContextMenu) then
+    FOnContextMenu(Self, ALinkUrl, AImageUrl);
 end;
 
 end.

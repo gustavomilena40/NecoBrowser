@@ -7,6 +7,9 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.os.Handler;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.net.Uri;
@@ -37,6 +40,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -73,6 +77,7 @@ public class NecoWebView {
     public static final int EV_FAVICON = 13;       // text = PNG em Base64
     public static final int EV_FOCUS = 14;         // a página ganhou o foco
     public static final int EV_EXTERNAL = 15;      // text = endereço entregue a outro app (intent:, tel:...)
+    public static final int EV_CONTEXT = 16;       // toque longo: text = link \n imagem (um dos dois pode vir vazio)
 
     /** Código de erro próprio: certificado inválido (onReceivedSslError). */
     public static final int ERROR_SSL = -1000;
@@ -171,6 +176,28 @@ public class NecoWebView {
 
     public static void resumeAll() {
         uiStatic(new Runnable() { public void run() { if (sAny != null) sAny.resumeTimers(); } });
+    }
+
+    /** Há um teclado físico ligado (a tela de atalhos só aparece com ele). */
+    public static boolean hasHardwareKeyboard() {
+        if (sActivity == null) return false;
+        Configuration c = sActivity.getResources().getConfiguration();
+        return c.keyboard == Configuration.KEYBOARD_QWERTY
+                && c.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO;
+    }
+
+    /** Aviso curto do sistema, no pé da tela (por cima de tudo, até da página). */
+    public static void toast(final String text) {
+        uiStatic(new Runnable() { public void run() {
+            if (sActivity != null) Toast.makeText(sActivity, text, Toast.LENGTH_SHORT).show();
+        } });
+    }
+
+    /** Manda o app para o fundo sem fechar (o botão voltar sem nada para voltar, como no Chrome). */
+    public static void toBack() {
+        uiStatic(new Runnable() { public void run() {
+            if (sActivity != null) sActivity.moveTaskToBack(true);
+        } });
     }
 
     private void ui(Runnable r) {
@@ -330,6 +357,11 @@ public class NecoWebView {
                 if (hasFocus) event(EV_FOCUS, "", 0);
             }
         });
+        v.setOnLongClickListener(new View.OnLongClickListener() {
+            public boolean onLongClick(View view) {
+                return longPress((WebView) view);
+            }
+        });
         v.setVisibility(View.GONE);
         layer(mActivity).addView(v, new FrameLayout.LayoutParams(1, 1));
         mView = v;
@@ -343,6 +375,18 @@ public class NecoWebView {
 
     private boolean keyFromPage(int keyCode, KeyEvent e) {
         if (mDestroyed) return false;
+        // Botão voltar com a página em foco: o Delphi decide (fechar o que está aberto,
+        // voltar na página ou ir para o fundo), no soltar, como o FMX faz com o vkHardwareBack.
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) {
+                try {
+                    mListener.onKey(mId, keyCode, 0);
+                } catch (Throwable t) {
+                    Log.e(TAG, "onKey voltar", t);
+                }
+            }
+            return true;
+        }
         if (e.getAction() == KeyEvent.ACTION_UP && keyCode == mSwallowUp) {
             mSwallowUp = -1;
             return true;
@@ -489,6 +533,72 @@ public class NecoWebView {
     public void exitFullScreen() {
         ui(new Runnable() { public void run() {
             if (sFullOwner == NecoWebView.this) hideFull(true);
+        } });
+    }
+
+    /**
+     * Toque longo: num link ou numa imagem, avisa o Delphi (que mostra o menu) e consome o
+     * toque; em texto, deixa o WebView selecionar. Imagem dentro de link: o endereço do link
+     * vem depois, por mensagem (requestFocusNodeHref).
+     */
+    private boolean longPress(final WebView v) {
+        WebView.HitTestResult r = v.getHitTestResult();
+        if (r == null) return false;
+        final String extra = r.getExtra() == null ? "" : r.getExtra();
+        switch (r.getType()) {
+            case WebView.HitTestResult.SRC_ANCHOR_TYPE:
+                event(EV_CONTEXT, extra + "\n", 0);
+                return true;
+            case WebView.HitTestResult.IMAGE_TYPE:
+                event(EV_CONTEXT, "\n" + extra, 0);
+                return true;
+            case WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE:
+                Handler h = new Handler(Looper.getMainLooper()) {
+                    @Override
+                    public void handleMessage(Message m) {
+                        String href = m.getData().getString("url");
+                        event(EV_CONTEXT, (href == null ? "" : href) + "\n" + extra, 0);
+                    }
+                };
+                v.requestFocusNodeHref(h.obtainMessage());
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * Foto da parte visível da página em JPEG (Base64), com no máximo maxWidth pixels de
+     * largura. Só na thread de interface (a do Delphi) e com o WebView já medido; senão, "".
+     */
+    public String capture(int maxWidth) {
+        if (!isUiThread() || mView == null || mView.getWidth() <= 0 || mView.getHeight() <= 0)
+            return "";
+        try {
+            float k = Math.min(1f, (float) maxWidth / mView.getWidth());
+            int w = Math.max(1, Math.round(mView.getWidth() * k));
+            int h = Math.max(1, Math.round(mView.getHeight() * k));
+            Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565);
+            Canvas c = new Canvas(b);
+            c.scale(k, k);
+            // O draw desenha a partir do topo da página: desfaz a rolagem.
+            c.translate(-mView.getScrollX(), -mView.getScrollY());
+            mView.draw(c);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            b.compress(Bitmap.CompressFormat.JPEG, 75, out);
+            b.recycle();
+            return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+        } catch (Throwable t) {
+            Log.e(TAG, "capture", t);
+            return "";
+        }
+    }
+
+    /** Baixa o endereço como arquivo ("baixar imagem"), pelo mesmo caminho dos downloads da página. */
+    public void download(final String url) {
+        ui(new Runnable() { public void run() {
+            if (mView == null) return;
+            startDownload(url, mView.getSettings().getUserAgentString(), null, null);
         } });
     }
 
@@ -769,31 +879,35 @@ public class NecoWebView {
         @Override
         public void onDownloadStart(String url, String userAgent, String contentDisposition,
                                     String mimetype, long contentLength) {
-            String nome = URLUtil.guessFileName(url, contentDisposition, mimetype);
-            if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                // blob: e data: não passam pelo DownloadManager.
-                event(EV_DOWNLOAD, "-1\n" + url + "\n" + nome, 1);
-                return;
-            }
-            try {
-                DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
-                String cookies = CookieManager.getInstance().getCookie(url);
-                if (cookies != null) r.addRequestHeader("Cookie", cookies);
-                r.addRequestHeader("User-Agent", userAgent);
-                if (mimetype != null) r.setMimeType(mimetype);
-                r.setTitle(nome);
-                r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-                if (Build.VERSION.SDK_INT >= 29)
-                    r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, nome);
-                else
-                    r.setDestinationInExternalFilesDir(mActivity, Environment.DIRECTORY_DOWNLOADS, nome);
-                DownloadManager dm = (DownloadManager) mActivity.getSystemService(Context.DOWNLOAD_SERVICE);
-                long id = dm.enqueue(r);
-                event(EV_DOWNLOAD, id + "\n" + url + "\n" + nome, 0);
-            } catch (Throwable t) {
-                Log.e(TAG, "download", t);
-                event(EV_DOWNLOAD, "-1\n" + url + "\n" + nome, 1);
-            }
+            startDownload(url, userAgent, contentDisposition, mimetype);
+        }
+    }
+
+    private void startDownload(String url, String userAgent, String contentDisposition, String mimetype) {
+        String nome = URLUtil.guessFileName(url, contentDisposition, mimetype);
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            // blob: e data: não passam pelo DownloadManager.
+            event(EV_DOWNLOAD, "-1\n" + url + "\n" + nome, 1);
+            return;
+        }
+        try {
+            DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
+            String cookies = CookieManager.getInstance().getCookie(url);
+            if (cookies != null) r.addRequestHeader("Cookie", cookies);
+            if (userAgent != null) r.addRequestHeader("User-Agent", userAgent);
+            if (mimetype != null) r.setMimeType(mimetype);
+            r.setTitle(nome);
+            r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            if (Build.VERSION.SDK_INT >= 29)
+                r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, nome);
+            else
+                r.setDestinationInExternalFilesDir(mActivity, Environment.DIRECTORY_DOWNLOADS, nome);
+            DownloadManager dm = (DownloadManager) mActivity.getSystemService(Context.DOWNLOAD_SERVICE);
+            long id = dm.enqueue(r);
+            event(EV_DOWNLOAD, id + "\n" + url + "\n" + nome, 0);
+        } catch (Throwable t) {
+            Log.e(TAG, "download", t);
+            event(EV_DOWNLOAD, "-1\n" + url + "\n" + nome, 1);
         }
     }
 
@@ -819,6 +933,52 @@ public class NecoWebView {
             return "0;0;0;";
         } finally {
             if (c != null) c.close();
+        }
+    }
+
+    /**
+     * Abre um arquivo baixado no app que sabe abri-lo. localUri é o endereço local que o
+     * queryDownload devolveu (file:///...): outro app não pode receber file://, então o
+     * arquivo vai pela URI content:// do próprio DownloadManager. False = não achou ou não
+     * há app para abrir.
+     */
+    public static boolean openDownloaded(String localUri) {
+        if (sActivity == null || localUri == null || localUri.isEmpty()) return false;
+        DownloadManager dm = (DownloadManager) sActivity.getSystemService(Context.DOWNLOAD_SERVICE);
+        Cursor c = null;
+        try {
+            c = dm.query(new DownloadManager.Query().setFilterByStatus(DownloadManager.STATUS_SUCCESSFUL));
+            if (c == null) return false;
+            while (c.moveToNext()) {
+                String l = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI));
+                if (!localUri.equals(l)) continue;
+                long id = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
+                Uri u = dm.getUriForDownloadedFile(id);
+                if (u == null) return false;
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(u, dm.getMimeTypeForDownloadedFile(id));
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                sActivity.startActivity(i);
+                return true;
+            }
+            return false;
+        } catch (Throwable t) {
+            Log.i(TAG, "openDownloaded: " + t);
+            return false;
+        } finally {
+            if (c != null) c.close();
+        }
+    }
+
+    /** Abre a tela de downloads do sistema. */
+    public static void showDownloads() {
+        if (sActivity == null) return;
+        try {
+            Intent i = new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            sActivity.startActivity(i);
+        } catch (Throwable t) {
+            Log.i(TAG, "showDownloads: " + t);
         }
     }
 

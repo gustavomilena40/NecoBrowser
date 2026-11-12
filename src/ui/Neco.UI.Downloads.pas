@@ -214,7 +214,8 @@ begin
       end;
     ndsCompleted:
       begin
-        S := 'Concluído · ' + NecoFormatBytes(Rec) + ' · clique para abrir';
+        S := 'Concluído · ' + NecoFormatBytes(Rec) +
+          {$IFDEF ANDROID}' · toque para abrir'{$ELSE}' · clique para abrir'{$ENDIF};
         FTrack.Visible := False;
         FBtnAction.IconData := ICO_PASTA;
         FBtnAction.Hint := 'Mostrar na pasta';

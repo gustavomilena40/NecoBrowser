@@ -27,7 +27,11 @@ type
     FBtnRetry: TNecoIconButton;
     FOnRetry: TNotifyEvent;
     procedure RetryClick(Sender: TObject);
+  protected
+    procedure Resize; override;
   public
+    /// Ajusta a coluna ao espaço (o celular é mais estreito que a coluna do Windows).
+    procedure FitColumn;
     constructor Create(AOwner: TComponent); override;
     /// Prepara o texto e a Neco. AEngineMessage <> '' = falha do motor (não da rede).
     procedure Prepare(AError: TNecoNavError; const AUrl, AEngineMessage: string);
@@ -38,7 +42,7 @@ type
 implementation
 
 uses
-  Neco.Core.Url;
+  System.Math, Neco.Core.Url;
 
 function Darken(AColor: TAlphaColor; AFactor: Single): TAlphaColor;
 var
@@ -98,6 +102,41 @@ begin
   Restyle;
 end;
 
+procedure TNecoErrorView.FitColumn;
+const
+  CMaxWidth = 520;
+  CFullHeight = 380;
+var
+  W, SH, TH, Y: Single;
+begin
+  // Com espaço (janela do Windows), a coluna é a de sempre: 520 x 380. No celular ela
+  // estreita (o texto quebra em mais linhas) e, deitado, a Neco encolhe.
+  if (Width <= 0) or (Height <= 0) then
+    Exit;
+  W := Min(CMaxWidth, Width - 32);
+  if W < CMaxWidth then
+    TH := 90
+  else
+    TH := 64;
+  SH := EnsureRange(Height - (CFullHeight - 170) - (TH - 64) - 16, 60, 170);
+  FSprite.SetBounds(0, 0, W, SH);
+  Y := SH + 18;
+  FTitle.SetBounds(0, Y, W, 34);
+  Y := Y + 42;
+  FText.SetBounds(0, Y, W, TH);
+  Y := Y + TH + 10;
+  FButtonRow.SetBounds(0, Y, W, 40);
+  FColumn.Width := W;
+  // A folga de baixo mantém a coluna cheia com os mesmos 380 de antes.
+  FColumn.Height := Y + 76;
+end;
+
+procedure TNecoErrorView.Resize;
+begin
+  inherited;
+  FitColumn;
+end;
+
 procedure TNecoErrorView.Prepare(AError: TNecoNavError; const AUrl, AEngineMessage: string);
 var
   Host, T, M, A: string;
@@ -124,8 +163,21 @@ begin
         begin
           A := 'stretcher';
           T := 'Sem internet';
+          {$IFDEF ANDROID}
+          M := 'A Neco foi parar na maca: o aparelho parece estar sem conexão. ' +
+            'Confira o Wi-Fi ou os dados móveis e tente de novo.';
+          {$ELSE}
           M := 'A Neco foi parar na maca: este computador parece estar sem conexão. ' +
             'Confira o Wi-Fi ou o cabo e tente de novo.';
+          {$ENDIF}
+        end;
+      neCertificate:
+        begin
+          // Só no celular: no Windows o motor mostra a página dele.
+          A := 'stretcher';
+          T := 'Conexão não é segura';
+          M := Format('O certificado de %s não é válido. A Neco não abriu a página para ' +
+            'proteger seus dados.', [Host]);
         end;
       neTimeout:
         begin
