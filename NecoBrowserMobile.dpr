@@ -15,13 +15,17 @@ uses
   Neco.Engine.Null in 'src\engine\Neco.Engine.Null.pas',
   Neco.Engine.Factory in 'src\engine\Neco.Engine.Factory.pas',
   Neco.Engine.AndroidBridge in 'src\engine\Neco.Engine.AndroidBridge.pas',
+  Neco.Engine.AndroidWebView in 'src\engine\Neco.Engine.AndroidWebView.pas',
   Neco.UI.Theme in 'src\ui\Neco.UI.Theme.pas',
   Neco.UI.Frame in 'src\ui\Neco.UI.Frame.pas',
   Neco.UI.Neco in 'src\ui\Neco.UI.Neco.pas',
-  Neco.UI.MobileMain in 'src\ui\Neco.UI.MobileMain.pas';
+  Neco.UI.Tab in 'src\ui\Neco.UI.Tab.pas',
+  Neco.UI.MobileMain in 'src\ui\Neco.UI.MobileMain.pas',
+  Neco.UI.EngineTest in 'src\ui\Neco.UI.EngineTest.pas';
 
 begin
   Application.Initialize;
-  Application.CreateForm(TFormMobile, FormMobile);
+  // PROVISÓRIO (etapa 2): os testes do motor no lugar da tela do celular.
+  Application.CreateForm(TFormEngineTest, FormEngineTest);
   Application.Run;
 end.

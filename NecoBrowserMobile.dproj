@@ -103,10 +103,13 @@
         <DCCReference Include="src\engine\Neco.Engine.Null.pas"/>
         <DCCReference Include="src\engine\Neco.Engine.Factory.pas"/>
         <DCCReference Include="src\engine\Neco.Engine.AndroidBridge.pas"/>
+        <DCCReference Include="src\engine\Neco.Engine.AndroidWebView.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Theme.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Frame.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Neco.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.Tab.pas"/>
         <DCCReference Include="src\ui\Neco.UI.MobileMain.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.EngineTest.pas"/>
         <JavaReference Include="lib\necoweb.jar"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>

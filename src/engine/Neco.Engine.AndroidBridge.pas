@@ -22,6 +22,14 @@ const
   NWV_ERROR = 7;
   NWV_CONSOLE = 8;
   NWV_KEYBOARD = 9;
+  NWV_NEW_WINDOW = 10;
+  NWV_DOWNLOAD = 11;
+  NWV_FULLSCREEN = 12;
+  NWV_FAVICON = 13;
+  NWV_FOCUS = 14;
+  NWV_EXTERNAL = 15;
+  /// Erro próprio do NecoWebView: certificado inválido.
+  NWV_ERROR_SSL = -1000;
 
 type
   JNecoWebListener = interface;
@@ -36,8 +44,10 @@ type
     ['{8C3D2B6A-1F47-4C3E-A6B2-7E9D5A0C1B22}']
     /// Thread de fundo do WebView. True = bloquear.
     function shouldBlock(id: Integer; url: JString): Boolean; cdecl;
-    /// Thread de interface do Android.
+    /// Thread de interface do Android (a mesma do Delphi).
     procedure onEvent(id: Integer; kind: Integer; text: JString; value: Integer); cdecl;
+    /// Tecla de teclado físico com Ctrl/Alt, F1 a F12 ou Esc. True = tratada.
+    function onKey(id: Integer; keyCode: Integer; meta: Integer): Boolean; cdecl;
   end;
   TJNecoWebListener = class(TJavaGenericImport<JNecoWebListenerClass, JNecoWebListener>) end;
 
@@ -48,9 +58,13 @@ type
     {class} function isUiThread: Boolean; cdecl;
     {class} function providerVersion: JString; cdecl;
     {class} function takeFilterStats: JString; cdecl;
-    {class} procedure pauseAll; cdecl;
+    {class} function appPss: Int64; cdecl;
+    {class} procedure setBackground(argb: Integer); cdecl;
     {class} procedure setDarkTheme(dark: Boolean); cdecl;
+    {class} procedure pauseAll; cdecl;
     {class} procedure resumeAll; cdecl;
+    {class} function queryDownload(id: Int64): JString; cdecl;
+    {class} procedure cancelDownload(id: Int64); cdecl;
   end;
 
   [JavaSignature('io/github/gustavomilena40/necobrowser/NecoWebView')]
@@ -65,11 +79,15 @@ type
     procedure reload; cdecl;
     procedure stop; cdecl;
     procedure evaluate(script: JString); cdecl;
+    procedure focus; cdecl;
+    procedure blur; cdecl;
     procedure setFilterOn(on: Boolean); cdecl;
+    procedure setAutofill(on: Boolean); cdecl;
     procedure pause; cdecl;
     procedure pauseMedia; cdecl;
     procedure resume; cdecl;
     procedure setDarkMode(dark: Boolean); cdecl;
+    procedure exitFullScreen; cdecl;
     procedure destroy; cdecl;
     function getUrl: JString; cdecl;
     function getTitle: JString; cdecl;

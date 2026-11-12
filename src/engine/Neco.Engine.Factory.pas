@@ -1,8 +1,8 @@
 ﻿unit Neco.Engine.Factory;
 
 { Escolhe a implementação do motor por plataforma.
-  Windows: WebView2. Android: fase 2 (WebView com JNI); até lá, o motor vazio
-  (Neco.Engine.Null), que não mostra página. }
+  Windows: WebView2. Android: o WebView do sistema pela ponte Java
+  (Neco.Engine.AndroidWebView). Outras plataformas: o motor vazio (Neco.Engine.Null). }
 
 interface
 
@@ -45,14 +45,16 @@ implementation
 
 uses
   System.SysUtils, System.IOUtils
-{$IFDEF MSWINDOWS}
+{$IF DEFINED(MSWINDOWS)}
   , FMX.Platform.Win, Neco.Engine.WebView2
+{$ELSEIF DEFINED(ANDROID)}
+  , Neco.Engine.AndroidWebView
 {$ELSE}
   , Neco.Engine.Null
 {$ENDIF};
 
 procedure NecoEngineSetup(const AConfig: TNecoEngineConfig);
-{$IFDEF MSWINDOWS}
+{$IF DEFINED(MSWINDOWS)}
 var
   O: TNecoWV2Options;
 begin
@@ -65,6 +67,12 @@ begin
   O.BackgroundColor := AConfig.BackgroundColor;
   NecoWV2Setup(O);
 end;
+{$ELSEIF DEFINED(ANDROID)}
+begin
+  // Pastas: o WebView guarda cookies e cache na pasta do app; downloads vão para a pasta
+  // Downloads do sistema. Idioma: o do Android.
+  NecoAWSetup(AConfig.BackgroundColor);
+end;
 {$ELSE}
 begin
 end;
@@ -72,8 +80,11 @@ end;
 
 function NecoCreateEngine(AForm: TCommonCustomForm): INecoEngine;
 begin
-{$IFDEF MSWINDOWS}
+{$IF DEFINED(MSWINDOWS)}
   Result := NecoWV2CreateEngine(FormToHWND(AForm));
+{$ELSEIF DEFINED(ANDROID)}
+  // Uma tela só: o WebView entra na camada do form do FMX que estiver na frente.
+  Result := NecoAWCreateEngine;
 {$ELSE}
   Result := TNecoNullEngine.Create;
 {$ENDIF}
@@ -89,15 +100,19 @@ end;
 
 procedure NecoEngineShutdown;
 begin
-{$IFDEF MSWINDOWS}
+{$IF DEFINED(MSWINDOWS)}
   NecoWV2Shutdown;
+{$ELSEIF DEFINED(ANDROID)}
+  NecoAWShutdown;
 {$ENDIF}
 end;
 
 procedure NecoEngineQueryMemory(const ACallback: TNecoMemoryCallback);
 begin
-{$IFDEF MSWINDOWS}
+{$IF DEFINED(MSWINDOWS)}
   NecoWV2QueryMemory(ACallback);
+{$ELSEIF DEFINED(ANDROID)}
+  NecoAWQueryMemory(ACallback);
 {$ENDIF}
 end;
 

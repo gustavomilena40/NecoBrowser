@@ -2,15 +2,33 @@ package io.github.gustavomilena40.necobrowser;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageInfo;
+import android.database.Cursor;
 import android.graphics.Bitmap;
-import android.graphics.Color;
+import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Build;
+import android.os.Debug;
+import android.os.Environment;
 import android.os.Looper;
+import android.os.Message;
+import android.util.Base64;
 import android.util.Log;
+import android.view.ContextThemeWrapper;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
+import android.webkit.DownloadListener;
+import android.webkit.SslErrorHandler;
+import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -21,6 +39,8 @@ import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
 
 /**
  * Um WebView do NecoBrowser. O Delphi não implementa classes Java, só interfaces: por isso o
@@ -32,6 +52,10 @@ import java.io.ByteArrayInputStream;
  *
  * Java 8 sem lambdas: o android.jar não traz o LambdaMetafactory e o dexer do Delphi não faz
  * desugaring. Por isso as classes anônimas.
+ *
+ * Achados da prova técnica (docs/2026-11-12_14-55-00_claude_prova-android-etapa1.md):
+ * a camada fica no layout do form do FMX; o teclado encolhe o WebView; o som da página só
+ * para com pauseMedia; o tema escuro vem do Context do WebView.
  */
 public class NecoWebView {
     public static final int EV_READY = 1;
@@ -43,12 +67,23 @@ public class NecoWebView {
     public static final int EV_ERROR = 7;          // value = código do WebViewClient, text = descrição
     public static final int EV_CONSOLE = 8;        // text = mensagem do console da página
     public static final int EV_KEYBOARD = 9;       // value = px do teclado cobrindo a camada (0 = fechado)
+    public static final int EV_NEW_WINDOW = 10;    // text = url (pop-up ou link com target)
+    public static final int EV_DOWNLOAD = 11;      // text = id \n url \n nome do arquivo; value = 0 ok, 1 falhou
+    public static final int EV_FULLSCREEN = 12;    // value = 1 entrou, 0 saiu
+    public static final int EV_FAVICON = 13;       // text = PNG em Base64
+    public static final int EV_FOCUS = 14;         // a página ganhou o foco
+    public static final int EV_EXTERNAL = 15;      // text = endereço entregue a outro app (intent:, tel:...)
+
+    /** Código de erro próprio: certificado inválido (onReceivedSslError). */
+    public static final int ERROR_SSL = -1000;
 
     private static final String TAG = "NecoWeb";
     private static FrameLayout sLayer;
     private static Activity sActivity;
     // Qualquer WebView vivo: pauseTimers e resumeTimers valem para todos.
     private static WebView sAny;
+    private static int sBackground = 0xFFFFFFFF;
+    private static volatile boolean sDarkTheme;
 
     // Medição do bloqueador (todas as abas): chamadas ao Delphi e tempo gasto nelas.
     private static final Object sStatsLock = new Object();
@@ -56,12 +91,18 @@ public class NecoWebView {
 
     // Teclado virtual: o FMX não encolhe a janela, então cada WebView encolhe sozinho até o
     // topo do teclado (senão o teclado cobre o campo onde se digita).
-    private static final java.util.ArrayList<NecoWebView> sViews = new java.util.ArrayList<NecoWebView>();
+    private static final ArrayList<NecoWebView> sViews = new ArrayList<NecoWebView>();
     private static int sKeyboard = -1;
+
+    // Tela cheia de vídeo: só uma por vez, por cima de tudo.
+    private static FrameLayout sFull;
+    private static WebChromeClient.CustomViewCallback sFullCallback;
+    private static NecoWebView sFullOwner;
 
     private final Activity mActivity;
     private final int mId;
     private final NecoWebListener mListener;
+    private ContextThemeWrapper mTheme;
     private WebView mView;
     // Lugar pedido pelo Delphi; a altura aplicada pode ser menor (teclado aberto).
     private int mX, mY, mW = 1, mH = 1;
@@ -108,6 +149,21 @@ public class NecoWebView {
         }
     }
 
+    /** Memória do próprio processo do app (PSS, bytes). O processo da página não dá para medir. */
+    public static long appPss() {
+        return Debug.getPss() * 1024L;
+    }
+
+    /** Cor $AARRGGBB pintada antes da página (WebViews novos). */
+    public static void setBackground(int argb) {
+        sBackground = argb;
+    }
+
+    /** Tema dos WebViews novos (os vivos mudam com setDarkMode). */
+    public static void setDarkTheme(boolean dark) {
+        sDarkTheme = dark;
+    }
+
     /** Para os timers de JavaScript de todos os WebViews (app no fundo). */
     public static void pauseAll() {
         uiStatic(new Runnable() { public void run() { if (sAny != null) sAny.pauseTimers(); } });
@@ -134,7 +190,7 @@ public class NecoWebView {
         }
     }
 
-    // ---- criação ----
+    // ---- camada sobre o FMX ----
 
     /**
      * Camada onde ficam os WebViews. O lugar certo é o RelativeLayout do form do FMX (tag
@@ -150,7 +206,7 @@ public class NecoWebView {
             // Android 11+: o inset do teclado chega aqui mesmo com adjustNothing (o FMX não
             // redimensiona a janela). Antes do 11, a área visível da janela (layout global).
             sLayer.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
-                public android.view.WindowInsets onApplyWindowInsets(View v, android.view.WindowInsets in) {
+                public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
                     checkKeyboard();
                     return in;
                 }
@@ -161,57 +217,6 @@ public class NecoWebView {
                     });
         }
         return sLayer;
-    }
-
-    /** Quanto da camada o teclado cobre, em px (0 = teclado fechado). */
-    private static int keyboardCover() {
-        if (sLayer == null || sLayer.getHeight() == 0) return 0;
-        int[] loc = new int[2];
-        sLayer.getLocationOnScreen(loc);
-        int layerBottom = loc[1] + sLayer.getHeight();
-        int imeTop;
-        if (Build.VERSION.SDK_INT >= 30) {
-            android.view.WindowInsets in = sLayer.getRootWindowInsets();
-            if (in == null) return 0;
-            int ime = in.getInsets(android.view.WindowInsets.Type.ime()).bottom;
-            if (ime == 0) return 0;
-            // O inset é contado a partir do pé da tela.
-            imeTop = sLayer.getRootView().getHeight() - ime;
-            int[] root = new int[2];
-            sLayer.getRootView().getLocationOnScreen(root);
-            imeTop += root[1];
-        } else {
-            android.graphics.Rect r = new android.graphics.Rect();
-            sLayer.getWindowVisibleDisplayFrame(r);
-            imeTop = r.bottom;
-        }
-        return Math.max(0, layerBottom - imeTop);
-    }
-
-    private static void checkKeyboard() {
-        int k = keyboardCover();
-        // Menos de 100 px é barra de navegação ou ruído, não teclado.
-        if (k < 100) k = 0;
-        if (k == sKeyboard) return;
-        sKeyboard = k;
-        log("teclado cobre " + k + " px da camada");
-        for (NecoWebView v : sViews) {
-            v.applyBounds();
-            v.event(EV_KEYBOARD, "", k);
-        }
-    }
-
-    private void applyBounds() {
-        if (mView == null) return;
-        int h = mH;
-        if (sKeyboard > 0 && sLayer != null) {
-            int livre = sLayer.getHeight() - sKeyboard - mY;
-            if (livre < h) h = livre;
-        }
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.max(mW, 1), Math.max(h, 1));
-        lp.leftMargin = mX;
-        lp.topMargin = mY;
-        mView.setLayoutParams(lp);
     }
 
     private static ViewGroup fmxFormLayout() {
@@ -235,18 +240,75 @@ public class NecoWebView {
         }
     }
 
-    // Android 13+: o WebView só escurece a página (e só manda prefers-color-scheme: dark) se o
-    // tema do Context dele for escuro. O tema do FMX é claro: o WebView nasce com um tema
-    // escuro ou claro conforme isto, sem mexer no tema do app.
-    private static volatile boolean sDarkTheme;
+    /** Quanto da camada o teclado cobre, em px (0 = teclado fechado). */
+    private static int keyboardCover() {
+        if (sLayer == null || sLayer.getHeight() == 0) return 0;
+        int[] loc = new int[2];
+        sLayer.getLocationOnScreen(loc);
+        int layerBottom = loc[1] + sLayer.getHeight();
+        int imeTop;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsets in = sLayer.getRootWindowInsets();
+            if (in == null) return 0;
+            int ime = in.getInsets(WindowInsets.Type.ime()).bottom;
+            if (ime == 0) return 0;
+            // O inset é contado a partir do pé da tela.
+            int[] root = new int[2];
+            sLayer.getRootView().getLocationOnScreen(root);
+            imeTop = root[1] + sLayer.getRootView().getHeight() - ime;
+        } else {
+            android.graphics.Rect r = new android.graphics.Rect();
+            sLayer.getWindowVisibleDisplayFrame(r);
+            imeTop = r.bottom;
+        }
+        return Math.max(0, layerBottom - imeTop);
+    }
 
-    public static void setDarkTheme(boolean dark) { sDarkTheme = dark; }
+    private static void checkKeyboard() {
+        int k = keyboardCover();
+        // Menos de 100 px é barra de navegação ou ruído, não teclado.
+        if (k < 100) k = 0;
+        if (k == sKeyboard) return;
+        sKeyboard = k;
+        for (NecoWebView v : sViews) {
+            v.applyBounds();
+            v.event(EV_KEYBOARD, "", k);
+        }
+    }
+
+    private void applyBounds() {
+        if (mView == null) return;
+        int h = mH;
+        if (sKeyboard > 0 && sLayer != null) {
+            int livre = sLayer.getHeight() - sKeyboard - mY;
+            if (livre < h) h = livre;
+        }
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Math.max(mW, 1), Math.max(h, 1));
+        lp.leftMargin = mX;
+        lp.topMargin = mY;
+        mView.setLayoutParams(lp);
+    }
+
+    // ---- criação ----
+
+    private static int themeRes(boolean dark) {
+        return dark ? android.R.style.Theme_DeviceDefault : android.R.style.Theme_DeviceDefault_Light;
+    }
 
     @SuppressLint("SetJavaScriptEnabled")
     private void create() {
-        android.content.Context ctx = new android.view.ContextThemeWrapper(mActivity, sDarkTheme
-                ? android.R.style.Theme_DeviceDefault : android.R.style.Theme_DeviceDefault_Light);
-        WebView v = new WebView(ctx);
+        // Android 13+: o WebView só manda prefers-color-scheme: dark se o tema do Context dele
+        // for escuro. O tema do FMX é claro, então o WebView tem um Context com tema próprio.
+        mTheme = new ContextThemeWrapper(mActivity, themeRes(sDarkTheme));
+        // O WebView manda as teclas direto ao Chromium e nunca chama o OnKeyListener:
+        // os atalhos são pegos aqui, antes dele.
+        WebView v = new WebView(mTheme) {
+            @Override
+            public boolean dispatchKeyEvent(KeyEvent e) {
+                if (keyFromPage(e.getKeyCode(), e)) return true;
+                return super.dispatchKeyEvent(e);
+            }
+        };
         WebSettings s = v.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -257,15 +319,46 @@ public class NecoWebView {
         s.setSupportMultipleWindows(true);
         s.setJavaScriptCanOpenWindowsAutomatically(false);
         s.setMediaPlaybackRequiresUserGesture(true);
-        v.setBackgroundColor(Color.WHITE);
+        // Como no Windows: o escuro só pede prefers-color-scheme; não pinta sites sem tema escuro.
+        if (Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(false);
+        v.setBackgroundColor(sBackground);
         v.setWebViewClient(new Client());
         v.setWebChromeClient(new Chrome());
+        v.setDownloadListener(new Downloads());
+        v.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            public void onFocusChange(View view, boolean hasFocus) {
+                if (hasFocus) event(EV_FOCUS, "", 0);
+            }
+        });
         v.setVisibility(View.GONE);
         layer(mActivity).addView(v, new FrameLayout.LayoutParams(1, 1));
         mView = v;
         sAny = v;
         sViews.add(this);
         event(EV_READY, "", 0);
+    }
+
+    /** Tecla cujo "apertar" o Delphi tratou: o "soltar" dela também não vai para a página. */
+    private int mSwallowUp = -1;
+
+    private boolean keyFromPage(int keyCode, KeyEvent e) {
+        if (mDestroyed) return false;
+        if (e.getAction() == KeyEvent.ACTION_UP && keyCode == mSwallowUp) {
+            mSwallowUp = -1;
+            return true;
+        }
+        if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+        boolean fn = (keyCode >= KeyEvent.KEYCODE_F1 && keyCode <= KeyEvent.KEYCODE_F12)
+                || keyCode == KeyEvent.KEYCODE_ESCAPE;
+        if (!fn && !e.isCtrlPressed() && !e.isAltPressed()) return false;
+        try {
+            boolean handled = mListener.onKey(mId, keyCode, e.getMetaState());
+            if (handled) mSwallowUp = keyCode;
+            return handled;
+        } catch (Throwable t) {
+            Log.e(TAG, "onKey", t);
+            return false;
+        }
     }
 
     // ---- comandos ----
@@ -324,7 +417,30 @@ public class NecoWebView {
         } });
     }
 
+    public void focus() {
+        ui(new Runnable() { public void run() { if (mView != null) mView.requestFocus(); } });
+    }
+
+    /** Tira o foco da página e fecha o teclado virtual. */
+    public void blur() {
+        ui(new Runnable() { public void run() {
+            if (mView == null) return;
+            mView.clearFocus();
+            InputMethodManager imm = (InputMethodManager) mActivity.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(mView.getWindowToken(), 0);
+        } });
+    }
+
     public void setFilterOn(boolean on) { mFilterOn = on; }
+
+    /** Preenchimento automático do sistema (Google, Samsung...): ligado ou fora desta página. */
+    public void setAutofill(final boolean on) {
+        ui(new Runnable() { public void run() {
+            if (mView == null || Build.VERSION.SDK_INT < 26) return;
+            mView.setImportantForAutofill(on ? View.IMPORTANT_FOR_AUTOFILL_AUTO
+                    : View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        } });
+    }
 
     // Registra cada AudioContext criado pela página, para o pauseMedia achar. Vai no começo de
     // cada página (onPageStarted); com o androidx.webkit, viraria addDocumentStartJavaScript.
@@ -358,33 +474,28 @@ public class NecoWebView {
     }
 
     /**
-     * Modo escuro da página. Android 13+: escurecimento automático (só vale com o tema do app
-     * escuro). Android 10 a 12: force dark (obsoleto a partir do 13, por isso só lá).
+     * Esquema de cor pedido aos sites. Troca o tema do Context do WebView vivo e avisa o
+     * WebView de que a configuração mudou, para ele reler o tema.
      */
     public void setDarkMode(final boolean dark) {
-        ui(new Runnable() {
-            @SuppressWarnings("deprecation")
-            public void run() {
-                if (mView == null) return;
-                WebSettings s = mView.getSettings();
-                String how;
-                if (Build.VERSION.SDK_INT >= 33) {
-                    s.setAlgorithmicDarkeningAllowed(dark);
-                    how = "algorithmicDarkening=" + s.isAlgorithmicDarkeningAllowed();
-                } else if (Build.VERSION.SDK_INT >= 29) {
-                    s.setForceDark(dark ? WebSettings.FORCE_DARK_ON : WebSettings.FORCE_DARK_OFF);
-                    how = "forceDark=" + s.getForceDark();
-                } else {
-                    how = "sem suporte";
-                }
-                log("setDarkMode " + dark + ": " + how);
-            }
-        });
+        ui(new Runnable() { public void run() {
+            if (mView == null) return;
+            mTheme.setTheme(themeRes(dark));
+            mView.dispatchConfigurationChanged(mActivity.getResources().getConfiguration());
+        } });
+    }
+
+    /** Sai da tela cheia de vídeo, se esta página estiver nela. */
+    public void exitFullScreen() {
+        ui(new Runnable() { public void run() {
+            if (sFullOwner == NecoWebView.this) hideFull(true);
+        } });
     }
 
     public void destroy() {
         mDestroyed = true;
         ui(new Runnable() { public void run() {
+            if (sFullOwner == NecoWebView.this) hideFull(true);
             if (mView == null) return;
             WebView v = mView;
             mView = null;
@@ -408,6 +519,47 @@ public class NecoWebView {
     private void updateHistory(WebView v) {
         mCanBack = v.canGoBack();
         mCanForward = v.canGoForward();
+    }
+
+    // ---- endereços que não são da web ----
+
+    /**
+     * intent:, market:, tel:, mailto:, whatsapp: e afins vão para o app que os abre. Um intent:
+     * sem app instalado cai no browser_fallback_url, se a página mandou um. Devolve true se o
+     * endereço não é para o WebView carregar.
+     */
+    private boolean handleExternal(WebView view, String url) {
+        Uri u = Uri.parse(url);
+        String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+        if (scheme.equals("http") || scheme.equals("https") || scheme.equals("about")
+                || scheme.equals("data") || scheme.equals("blob") || scheme.equals("file")
+                || scheme.equals("javascript") || scheme.equals("content")) return false;
+        try {
+            Intent i;
+            if (scheme.equals("intent")) {
+                i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                // Nada de abrir componente interno de outro app pelo nome.
+                i.addCategory(Intent.CATEGORY_BROWSABLE);
+                i.setComponent(null);
+                i.setSelector(null);
+                try {
+                    mActivity.startActivity(i);
+                    event(EV_EXTERNAL, url, 0);
+                } catch (ActivityNotFoundException e) {
+                    String fb = i.getStringExtra("browser_fallback_url");
+                    if (fb != null && (fb.startsWith("http://") || fb.startsWith("https://")))
+                        view.loadUrl(fb);
+                }
+                return true;
+            }
+            i = new Intent(Intent.ACTION_VIEW, u);
+            i.addCategory(Intent.CATEGORY_BROWSABLE);
+            mActivity.startActivity(i);
+            event(EV_EXTERNAL, url, 0);
+        } catch (Throwable t) {
+            Log.i(TAG, "sem app para " + scheme + ": " + t);
+        }
+        return true;
     }
 
     // ---- WebViewClient ----
@@ -441,6 +593,11 @@ public class NecoWebView {
         }
 
         @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return handleExternal(view, request.getUrl().toString());
+        }
+
+        @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             mLoading = true;
             mUrl = url;
@@ -468,6 +625,15 @@ public class NecoWebView {
             if (request.isForMainFrame())
                 event(EV_ERROR, String.valueOf(error.getDescription()), error.getErrorCode());
         }
+
+        @Override
+        public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+            // Nunca seguir com certificado inválido. Só a página principal vira erro.
+            handler.cancel();
+            String u = error.getUrl();
+            if (u != null && u.equals(mUrl))
+                event(EV_ERROR, "certificado: " + error.getPrimaryError(), ERROR_SSL);
+        }
     }
 
     // ---- WebChromeClient ----
@@ -485,9 +651,180 @@ public class NecoWebView {
         }
 
         @Override
+        public void onReceivedIcon(WebView view, Bitmap icon) {
+            if (icon == null) return;
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            icon.compress(Bitmap.CompressFormat.PNG, 100, b);
+            event(EV_FAVICON, Base64.encodeToString(b.toByteArray(), Base64.NO_WRAP), 0);
+        }
+
+        @Override
         public boolean onConsoleMessage(ConsoleMessage m) {
             event(EV_CONSOLE, m.message(), m.lineNumber());
             return true;
         }
+
+        /**
+         * window.open ou link com target: um WebView temporário só para descobrir o endereço,
+         * que vai ao Delphi (vira aba nova). O temporário é destruído logo depois.
+         */
+        @Override
+        public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+            final WebView temp = new WebView(mActivity);
+            temp.setWebViewClient(new WebViewClient() {
+                private boolean mDone;
+
+                private void found(String url) {
+                    if (mDone) return;
+                    mDone = true;
+                    if (!handleExternal(view, url)) event(EV_NEW_WINDOW, url, 0);
+                    temp.post(new Runnable() { public void run() { temp.destroy(); } });
+                }
+
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                    found(r.getUrl().toString());
+                    return true;
+                }
+
+                @Override
+                public void onPageStarted(WebView v, String url, Bitmap favicon) {
+                    if (url != null && !url.equals("about:blank")) {
+                        v.stopLoading();
+                        found(url);
+                    }
+                }
+            });
+            WebView.WebViewTransport t = (WebView.WebViewTransport) resultMsg.obj;
+            t.setWebView(temp);
+            resultMsg.sendToTarget();
+            return true;
+        }
+
+        @Override
+        public void onShowCustomView(View view, CustomViewCallback callback) {
+            if (sFull != null) hideFull(true);
+            sFull = new FrameLayout(mActivity);
+            sFull.setBackgroundColor(0xFF000000);
+            sFull.addView(view, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            ((ViewGroup) mActivity.getWindow().getDecorView()).addView(sFull, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            sFullCallback = callback;
+            sFullOwner = NecoWebView.this;
+            systemBars(false);
+            event(EV_FULLSCREEN, "", 1);
+        }
+
+        @Override
+        public void onHideCustomView() {
+            hideFull(false);
+        }
+    }
+
+    /** Fecha a tela cheia. notifyPage: avisar a página (saída pedida pelo app, não por ela). */
+    private static void hideFull(boolean notifyPage) {
+        if (sFull == null) return;
+        FrameLayout f = sFull;
+        WebChromeClient.CustomViewCallback cb = sFullCallback;
+        NecoWebView owner = sFullOwner;
+        sFull = null;
+        sFullCallback = null;
+        sFullOwner = null;
+        ViewGroup p = (ViewGroup) f.getParent();
+        if (p != null) p.removeView(f);
+        systemBars(true);
+        if (notifyPage && cb != null) cb.onCustomViewHidden();
+        if (owner != null) owner.event(EV_FULLSCREEN, "", 0);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static void systemBars(boolean show) {
+        if (sActivity == null) return;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController c = sActivity.getWindow().getInsetsController();
+            if (c == null) return;
+            if (show) {
+                c.show(WindowInsets.Type.systemBars());
+            } else {
+                c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                c.hide(WindowInsets.Type.systemBars());
+            }
+        } else {
+            View d = sActivity.getWindow().getDecorView();
+            d.setSystemUiVisibility(show ? View.SYSTEM_UI_FLAG_VISIBLE
+                    : View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+
+    // ---- downloads ----
+
+    /**
+     * O arquivo vai para o DownloadManager do sistema: pasta Downloads e notificação do Android
+     * (quem notifica é o sistema; o app não precisa de permissão). Antes do Android 10, a pasta
+     * pública pede permissão de armazenamento: lá o arquivo fica na pasta Downloads do app.
+     */
+    private class Downloads implements DownloadListener {
+        @Override
+        public void onDownloadStart(String url, String userAgent, String contentDisposition,
+                                    String mimetype, long contentLength) {
+            String nome = URLUtil.guessFileName(url, contentDisposition, mimetype);
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                // blob: e data: não passam pelo DownloadManager.
+                event(EV_DOWNLOAD, "-1\n" + url + "\n" + nome, 1);
+                return;
+            }
+            try {
+                DownloadManager.Request r = new DownloadManager.Request(Uri.parse(url));
+                String cookies = CookieManager.getInstance().getCookie(url);
+                if (cookies != null) r.addRequestHeader("Cookie", cookies);
+                r.addRequestHeader("User-Agent", userAgent);
+                if (mimetype != null) r.setMimeType(mimetype);
+                r.setTitle(nome);
+                r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+                if (Build.VERSION.SDK_INT >= 29)
+                    r.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, nome);
+                else
+                    r.setDestinationInExternalFilesDir(mActivity, Environment.DIRECTORY_DOWNLOADS, nome);
+                DownloadManager dm = (DownloadManager) mActivity.getSystemService(Context.DOWNLOAD_SERVICE);
+                long id = dm.enqueue(r);
+                event(EV_DOWNLOAD, id + "\n" + url + "\n" + nome, 0);
+            } catch (Throwable t) {
+                Log.e(TAG, "download", t);
+                event(EV_DOWNLOAD, "-1\n" + url + "\n" + nome, 1);
+            }
+        }
+    }
+
+    /**
+     * Estado de um download: "status;recebidos;total;endereço local". status é o do
+     * DownloadManager (1 pendente, 2 baixando, 4 pausado, 8 concluído, 16 falhou) ou 0 se o
+     * download não existe mais (cancelado ou apagado).
+     */
+    public static String queryDownload(long id) {
+        if (sActivity == null) return "0;0;0;";
+        DownloadManager dm = (DownloadManager) sActivity.getSystemService(Context.DOWNLOAD_SERVICE);
+        Cursor c = null;
+        try {
+            c = dm.query(new DownloadManager.Query().setFilterById(id));
+            if (c == null || !c.moveToFirst()) return "0;0;0;";
+            int st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+            long got = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+            long tot = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+            String local = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LOCAL_URI));
+            return st + ";" + got + ";" + tot + ";" + (local == null ? "" : local);
+        } catch (Throwable t) {
+            Log.e(TAG, "queryDownload", t);
+            return "0;0;0;";
+        } finally {
+            if (c != null) c.close();
+        }
+    }
+
+    public static void cancelDownload(long id) {
+        if (sActivity == null) return;
+        DownloadManager dm = (DownloadManager) sActivity.getSystemService(Context.DOWNLOAD_SERVICE);
+        dm.remove(id);
     }
 }

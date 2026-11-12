@@ -42,6 +42,9 @@ type
     FOnFullScreen: TNecoTabBoolEvent;
     FLazyUrl: string;
     FFavicon: TBytes;
+    // 1 = já há um aviso de bloqueio na fila da thread principal (filtro fora dela).
+    FBlockedPending: Integer;
+    procedure BlockedQueued;
     procedure EngineFullScreen(Sender: TObject; AValue: Boolean);
     procedure EngineFavicon(Sender: TObject; const AData: TBytes);
     procedure Changed(AChange: TNecoTabChange);
@@ -141,7 +144,9 @@ end;
 
 destructor TNecoTab.Destroy;
 begin
+  // Depois do Close nenhum filtro está rodando; sobra tirar da fila o aviso que já entrou.
   Close;
+  TThread.RemoveQueuedEvents(BlockedQueued);
   inherited;
 end;
 
@@ -245,13 +250,25 @@ end;
 
 function TNecoTab.FilterRequest(AUrl: string): Boolean;
 begin
+  // No Windows o motor chama na thread principal. No Android vem das threads de rede do
+  // WebView: conta de forma atômica e avisa a tela pela fila, um aviso por vez.
   Result := (FBlocklist <> nil) and Assigned(FBlockerOn) and FBlockerOn() and
     FBlocklist.IsUrlBlocked(AUrl);
   if Result then
   begin
-    Inc(FBlocked);
-    Changed(tcBlocked);
+    AtomicIncrement(FBlocked);
+    if TThread.CurrentThread.ThreadID = MainThreadID then
+      Changed(tcBlocked)
+    else if AtomicExchange(FBlockedPending, 1) = 0 then
+      TThread.Queue(nil, BlockedQueued);
   end;
+end;
+
+procedure TNecoTab.BlockedQueued;
+begin
+  AtomicExchange(FBlockedPending, 0);
+  if not FClosed then
+    Changed(tcBlocked);
 end;
 
 procedure TNecoTab.EngineReady(Sender: TObject);
