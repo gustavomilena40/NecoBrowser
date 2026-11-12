@@ -10,16 +10,20 @@ uses
   Neco.Core.Url in 'src\core\Neco.Core.Url.pas',
   Neco.Core.Files in 'src\core\Neco.Core.Files.pas',
   Neco.Core.Settings in 'src\core\Neco.Core.Settings.pas',
+  Neco.Core.Blocklist in 'src\core\Neco.Core.Blocklist.pas',
   Neco.Engine.Intf in 'src\engine\Neco.Engine.Intf.pas',
   Neco.Engine.Null in 'src\engine\Neco.Engine.Null.pas',
   Neco.Engine.Factory in 'src\engine\Neco.Engine.Factory.pas',
+  Neco.Engine.AndroidBridge in 'src\engine\Neco.Engine.AndroidBridge.pas',
   Neco.UI.Theme in 'src\ui\Neco.UI.Theme.pas',
   Neco.UI.Frame in 'src\ui\Neco.UI.Frame.pas',
   Neco.UI.Neco in 'src\ui\Neco.UI.Neco.pas',
-  Neco.UI.MobileMain in 'src\ui\Neco.UI.MobileMain.pas';
+  Neco.UI.MobileMain in 'src\ui\Neco.UI.MobileMain.pas',
+  Neco.UI.MobileProbe in 'src\ui\Neco.UI.MobileProbe.pas';
 
 begin
   Application.Initialize;
-  Application.CreateForm(TFormMobile, FormMobile);
+  // PROVISÓRIO (etapa 1): a prova do WebView no lugar da tela do celular.
+  Application.CreateForm(TFormProbe, FormProbe);
   Application.Run;
 end.

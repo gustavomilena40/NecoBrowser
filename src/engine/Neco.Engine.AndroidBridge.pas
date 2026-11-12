@@ -1,0 +1,109 @@
+﻿unit Neco.Engine.AndroidBridge;
+
+{ Importação JNI da ponte Java do NecoBrowser (java\...\NecoWebView.java, em lib\necoweb.jar).
+  Só estas duas classes: o resto da API do WebView fica no Java, que confere a versão do Android.
+  O Delphi implementa o NecoWebListener com um TJavaLocal (ver Neco.Engine.AndroidWebView). }
+
+interface
+
+{$IFDEF ANDROID}
+
+uses
+  Androidapi.JNIBridge, Androidapi.JNI.JavaTypes, Androidapi.JNI.App;
+
+const
+  // Mesmos valores das constantes EV_ do NecoWebView.java.
+  NWV_READY = 1;
+  NWV_PAGE_STARTED = 2;
+  NWV_PAGE_FINISHED = 3;
+  NWV_PROGRESS = 4;
+  NWV_TITLE = 5;
+  NWV_URL = 6;
+  NWV_ERROR = 7;
+  NWV_CONSOLE = 8;
+  NWV_KEYBOARD = 9;
+
+type
+  JNecoWebListener = interface;
+  JNecoWebView = interface;
+
+  JNecoWebListenerClass = interface(IJavaClass)
+    ['{2E4B1C55-7A0B-4E5B-9B0C-5D1F0E7C4A11}']
+  end;
+
+  [JavaSignature('io/github/gustavomilena40/necobrowser/NecoWebListener')]
+  JNecoWebListener = interface(IJavaInstance)
+    ['{8C3D2B6A-1F47-4C3E-A6B2-7E9D5A0C1B22}']
+    /// Thread de fundo do WebView. True = bloquear.
+    function shouldBlock(id: Integer; url: JString): Boolean; cdecl;
+    /// Thread de interface do Android.
+    procedure onEvent(id: Integer; kind: Integer; text: JString; value: Integer); cdecl;
+  end;
+  TJNecoWebListener = class(TJavaGenericImport<JNecoWebListenerClass, JNecoWebListener>) end;
+
+  JNecoWebViewClass = interface(JObjectClass)
+    ['{5A9E7F31-3C28-4D6B-8E15-2B4C6D8F0A33}']
+    {class} function init(activity: JActivity; id: Integer; listener: JNecoWebListener): JNecoWebView; cdecl;
+    {class} procedure log(text: JString); cdecl;
+    {class} function isUiThread: Boolean; cdecl;
+    {class} function providerVersion: JString; cdecl;
+    {class} function takeFilterStats: JString; cdecl;
+    {class} procedure pauseAll; cdecl;
+    {class} procedure setDarkTheme(dark: Boolean); cdecl;
+    {class} procedure resumeAll; cdecl;
+  end;
+
+  [JavaSignature('io/github/gustavomilena40/necobrowser/NecoWebView')]
+  JNecoWebView = interface(JObject)
+    ['{9B1F3E57-6D4A-4F2C-B7E3-1A5C8D9E2B44}']
+    procedure setBounds(x, y, w, h: Integer); cdecl;
+    procedure setVisible(visible: Boolean); cdecl;
+    procedure loadUrl(url: JString); cdecl;
+    procedure loadHtml(html, baseUrl: JString); cdecl;
+    procedure goBack; cdecl;
+    procedure goForward; cdecl;
+    procedure reload; cdecl;
+    procedure stop; cdecl;
+    procedure evaluate(script: JString); cdecl;
+    procedure setFilterOn(on: Boolean); cdecl;
+    procedure pause; cdecl;
+    procedure pauseMedia; cdecl;
+    procedure resume; cdecl;
+    procedure setDarkMode(dark: Boolean); cdecl;
+    procedure destroy; cdecl;
+    function getUrl: JString; cdecl;
+    function getTitle: JString; cdecl;
+    function isLoading: Boolean; cdecl;
+    function canGoBack: Boolean; cdecl;
+    function canGoForward: Boolean; cdecl;
+  end;
+  TJNecoWebView = class(TJavaGenericImport<JNecoWebViewClass, JNecoWebView>) end;
+
+/// Escreve no logcat (etiqueta NecoWeb).
+procedure NecoAndroidLog(const AText: string);
+
+{$ENDIF}
+
+implementation
+
+{$IFDEF ANDROID}
+
+uses
+  Androidapi.Helpers;
+
+procedure NecoAndroidLog(const AText: string);
+begin
+  TJNecoWebView.JavaClass.log(StringToJString(AText));
+end;
+
+procedure RegisterTypes;
+begin
+  TRegTypes.RegisterType('Neco.Engine.AndroidBridge.JNecoWebListener', TypeInfo(JNecoWebListener));
+  TRegTypes.RegisterType('Neco.Engine.AndroidBridge.JNecoWebView', TypeInfo(JNecoWebView));
+end;
+
+initialization
+  RegisterTypes;
+{$ENDIF}
+
+end.

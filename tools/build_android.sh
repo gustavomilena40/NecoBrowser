@@ -5,6 +5,8 @@
 # .deployproj. A saída intermediária fica em Android64\Debug (fora do Git); o APK é copiado para
 # %TEMP%\NecoBuild\<etiqueta>\NecoBrowserMobile.apk, com o log ao lado.
 # --install: instala pelo adb no aparelho ligado (o totem) e abre o app.
+# Com MSYS_NO_PATHCONV o Git Bash não traduz o "//c" do cmd e nada compila.
+unset MSYS_NO_PATHCONV
 P="$(cd "$(dirname "$0")/.." && pwd)"
 T="$TEMP/NecoBuild"
 STUDIO="C:\\Program Files (x86)\\Embarcadero\\Studio\\37.0"
@@ -17,7 +19,13 @@ cd "$P" || exit 1
 python -I "$P/tools/bomcrlf.py" NecoBrowserMobile.dpr NecoBrowserMobile.dproj NecoBrowserMobile.deployproj \
   src/core/*.pas src/engine/*.pas src/ui/*.pas | grep -v " ok$"
 
+# O msbuild não reconverte para dex um .jar que mudou (lib\necoweb.jar): apaga a conversão
+# antiga e a marca do classes.dex, para o APK sempre levar a ponte Java atual.
+rm -rf Android64/Debug/*-dexed.jar Android64/Debug/BuildClassesDex.stamp \
+  Android64/Debug/NecoBrowserMobile.classes
+
 LOG="$OUT/build.log"
+rm -f "$LOG" "$OUT/NecoBrowserMobile.apk" Android64/Debug/NecoBrowserMobile/bin/NecoBrowserMobile.apk
 BAT="$(mktemp --suffix=.bat)"
 cat > "$BAT" <<EOF
 @echo off
@@ -28,6 +36,7 @@ exit /b %ERRORLEVEL%
 EOF
 cmd //c "$(cygpath -w "$BAT")"; RC=$?
 rm -f "$BAT"
+[ -s "$LOG" ] || { echo "FALHOU: o msbuild não rodou (sem log)"; exit 1; }
 
 # Avisos e dicas do compilador (únicos), como no tools/build.sh.
 AV=$(grep -a -E "\.(pas|dpr)\([0-9]+\).*(warning|hint|[Ww]arning|[Hh]int)" "$LOG" | sed -E 's/.*[\\/]([^\\/]+\.(pas|dpr))\(/\1(/' | sort -u)
