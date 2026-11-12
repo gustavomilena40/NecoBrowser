@@ -3,6 +3,7 @@
 uses
   System.StartUpCopy,
   FMX.Forms,
+  FMX.Skia,
   Neco.Core.Trace in 'src\core\Neco.Core.Trace.pas',
   Neco.Core.Url in 'src\core\Neco.Core.Url.pas',
   Neco.Core.Files in 'src\core\Neco.Core.Files.pas',
@@ -36,6 +37,7 @@ uses
 {$R *.res}
 
 begin
+  GlobalUseSkia := True;
   ReportMemoryLeaksOnShutdown := True;
   // Já há um navegador aberto com este perfil: ele abre o pedido e esta execução sai.
   if TNecoApp.HandOffToRunning then
