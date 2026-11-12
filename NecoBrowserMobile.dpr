@@ -18,12 +18,10 @@ uses
   Neco.UI.Theme in 'src\ui\Neco.UI.Theme.pas',
   Neco.UI.Frame in 'src\ui\Neco.UI.Frame.pas',
   Neco.UI.Neco in 'src\ui\Neco.UI.Neco.pas',
-  Neco.UI.MobileMain in 'src\ui\Neco.UI.MobileMain.pas',
-  Neco.UI.MobileProbe in 'src\ui\Neco.UI.MobileProbe.pas';
+  Neco.UI.MobileMain in 'src\ui\Neco.UI.MobileMain.pas';
 
 begin
   Application.Initialize;
-  // PROVISÓRIO (etapa 1): a prova do WebView no lugar da tela do celular.
-  Application.CreateForm(TFormProbe, FormProbe);
+  Application.CreateForm(TFormMobile, FormMobile);
   Application.Run;
 end.

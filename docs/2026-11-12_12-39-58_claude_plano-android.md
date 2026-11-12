@@ -166,6 +166,12 @@ de construir em cima:
 
 Relatório da prova em `docs/`. Código provisório da prova apagado no fim, como no multi-janela.
 
+**Resultado (2026-11-12):** as cinco perguntas responderam "sim", três delas com ajuste: a
+posição, o teclado e a pausa do som. Relatório em
+`docs/2026-11-12_14-55-00_claude_prova-android-etapa1.md`. A prova seguiu no moto g56 (Android 15,
+WebView 156) porque o totem foi desconectado no meio. A régua e o modo escuro ficam para repetir
+no totem.
+
 ## Etapa 2 — Motor completo (`Neco.Engine.AndroidWebView.pas`)
 
 O `INecoEngine` inteiro, sem mudar a interface. O que cada parte vira no Android:
