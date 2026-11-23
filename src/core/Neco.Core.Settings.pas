@@ -30,6 +30,8 @@ type
     FTheme: TNecoTheme;
     FBlockerEnabled: Boolean;
     FNecoShown: Boolean;
+    FNecoSound: Boolean;
+    FNecoChaos: Integer;
     FFormAutofill: Boolean;
     FSavePasswords: Boolean;
     FShowBookmarkBar: Boolean;
@@ -62,6 +64,10 @@ type
     property BlockerEnabled: Boolean read FBlockerEnabled write FBlockerEnabled;
     /// Mostrar a Neco-Arc (faixa de abas, painéis, página de erro).
     property NecoShown: Boolean read FNecoShown write FNecoShown;
+    /// A Neco fala e faz barulho (vozes e efeitos do jogo).
+    property NecoSound: Boolean read FNecoSound write FNecoSound;
+    /// Bagunça da Neco: 0 comportada, 1 normal, 2 caos (padrão).
+    property NecoChaos: Integer read FNecoChaos write FNecoChaos;
     /// O motor lembra o que foi digitado em formulários (nome, endereço...) e sugere de novo.
     property FormAutofill: Boolean read FFormAutofill write FFormAutofill;
     /// O motor oferece salvar senhas (guardadas cifradas no perfil do motor).
@@ -116,6 +122,8 @@ begin
   FTheme := ntDark;
   FBlockerEnabled := True;
   FNecoShown := True;
+  FNecoSound := True;
+  FNecoChaos := 2;
   FFormAutofill := True;
   FSavePasswords := True;
   FShowBookmarkBar := True;
@@ -309,6 +317,13 @@ begin
       O.AddPair('theme', 'dark');
     O.AddPair('blocker', TJSONBool.Create(FBlockerEnabled));
     O.AddPair('neco', TJSONBool.Create(FNecoShown));
+    O.AddPair('necoSound', TJSONBool.Create(FNecoSound));
+    case FNecoChaos of
+      0: O.AddPair('necoChaos', 'calm');
+      1: O.AddPair('necoChaos', 'normal');
+    else
+      O.AddPair('necoChaos', 'chaos');
+    end;
     O.AddPair('formAutofill', TJSONBool.Create(FFormAutofill));
     O.AddPair('savePasswords', TJSONBool.Create(FSavePasswords));
     O.AddPair('bookmarkBar', TJSONBool.Create(FShowBookmarkBar));
@@ -336,6 +351,13 @@ begin
       FTheme := ntDark;
     FBlockerEnabled := NecoJsonBool(O, 'blocker', True);
     FNecoShown := NecoJsonBool(O, 'neco', True);
+    FNecoSound := NecoJsonBool(O, 'necoSound', True);
+    if SameText(NecoJsonStr(O, 'necoChaos', ''), 'calm') then
+      FNecoChaos := 0
+    else if SameText(NecoJsonStr(O, 'necoChaos', ''), 'normal') then
+      FNecoChaos := 1
+    else
+      FNecoChaos := 2;
     FFormAutofill := NecoJsonBool(O, 'formAutofill', True);
     FSavePasswords := NecoJsonBool(O, 'savePasswords', True);
     FShowBookmarkBar := NecoJsonBool(O, 'bookmarkBar', True);

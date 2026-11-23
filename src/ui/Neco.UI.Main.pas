@@ -51,6 +51,16 @@ type
     FBtnNewTab: TNecoIconButton;
     FBtnMin, FBtnMax, FBtnClose: TNecoIconButton;
     FStage: TNecoStage;
+    // Pegadinhas da Neco (ver "A Neco apronta", no fim da unit).
+    FPrankTab: TNecoTab;      // aba que ela está carregando (o layout não mexe nela)
+    FGuardTab: TNecoTab;      // aba que ela não deixa fechar
+    FMinGuard: Boolean;       // ela está segurando o minimizar
+    FLastPrankMs: UInt64;
+    // Janela que ela arremessou, voando até o outro monitor.
+    FFlight: TTimer;
+    FFlightFrom, FFlightTo: TRect;
+    FFlightStart: UInt64;
+    FFlightOrigin: TFormMain; // quem arremessou: recebe o foco de volta no pouso
     // arrastar aba para mudar a posição
     FDragTab: TNecoTab;
     FDragging: Boolean;
@@ -126,6 +136,9 @@ type
     procedure LayoutTabStrip;
     procedure TabStripResized(Sender: TObject);
     procedure TabStripMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState;
+      X, Y: Single);
+    procedure TabStripMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Single);
+    procedure TabStripMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState;
       X, Y: Single);
     procedure BuildTabButton(ATab: TNecoTab);
     procedure StyleTab(ATab: TNecoTab);
@@ -206,6 +219,22 @@ type
     function DropIndexAt(X: Single): Integer;
     procedure ShowDropMarker(AIndex: Integer);
     procedure HideDropMarker;
+    // A Neco apronta
+    function NecoLocal(ASender: TObject; X, Y: Single): TPointF;
+    function NecoClick(ASender: TObject; AButton: TMouseButton; X, Y: Single): Boolean;
+    procedure UserNewTab;
+    function PrankAllowed(AChanceNormal, AChanceChaos: Integer): Boolean;
+    procedure PrankCarryTab(ATab: TNecoTab; ADest: Integer);
+    function PrankGuardClose(ATab: TNecoTab): Boolean;
+    procedure PrankThrowTab(ATab: TNecoTab);
+    procedure ThrowTabAway(ATab: TNecoTab);
+    procedure StartFlight(const ATo: TRect; AOrigin: TFormMain);
+    procedure FlightTick(Sender: TObject);
+    procedure PrankTabGone(ATab: TNecoTab);
+    function NecoPrank(AForce: Boolean): Boolean;
+    function NecoRevenge: Boolean;
+    procedure OpenNecoMenu;
+    procedure NecoMenuAction(AAction: Integer);
     procedure TabChanged(Sender: TObject; AChange: TNecoTabChange);
     procedure TabNewWindow(Sender: TObject; const AUrl: string);
     procedure TabDownload(Sender: TObject; const ADownload: INecoDownload);
@@ -339,6 +368,10 @@ const
   CMenuTabClose = 11;
   CMenuShortcuts = 12;
   CMenuTabToWindow = 100; // + índice em FMenuWindows
+  CMenuNeco = 200;        // + ação do menu da Neco (NecoMenuAction)
+  // Intervalo mínimo entre pegadinhas, por nível de bagunça (comportada não apronta).
+  CPrankGapMs: array[0..2] of Cardinal = (0, 90000, 25000);
+  CFlightMs = 650;        // voo da janela arremessada
   // Quanto o mouse precisa sair da faixa, na vertical, para a aba virar janela (px lógicos).
   CTearOffDistance = 30;
 
@@ -771,6 +804,15 @@ begin
     begin
       Result := NecoFrameIsForeground(Self);
     end;
+  FStage.OnPrank :=
+    function: Boolean
+    begin
+      Result := NecoPrank(False);
+    end;
+  FStage.OnRevenge := NecoRevenge;
+  // O clique nela chega pela faixa (TitleHitTest) ou pela aba embaixo dela.
+  FTabStrip.OnMouseMove := TabStripMouseMove;
+  FTabStrip.OnMouseUp := TabStripMouseUp;
 end;
 
 procedure TFormMain.AttachFrame;
@@ -850,7 +892,7 @@ begin
     if T.Button <> nil then
     begin
       // A aba arrastada segue o mouse; as outras vão para as vagas.
-      if FDragging and (T = FDragTab) then
+      if (FDragging and (T = FDragTab)) or (T = FPrankTab) then
         T.Button.SetBounds(T.Button.Position.X, CTabTop, TabW, CTabHeight)
       else
         T.Button.SetBounds(X, CTabTop, TabW, CTabHeight);
@@ -871,9 +913,20 @@ procedure TFormMain.TabStripMouseDown(Sender: TObject; Button: TMouseButton; Shi
   X, Y: Single);
 begin
   // Só chega aqui o clique que o TitleHitTest deixou como "cliente": o da Neco.
-  if (Button = TMouseButton.mbLeft) and
-    FStage.HitActor(FStage.AbsoluteToLocal(FTabStrip.LocalToAbsolute(TPointF.Create(X, Y)))) then
-    FStage.Poke;
+  NecoClick(Sender, Button, X, Y);
+end;
+
+procedure TFormMain.TabStripMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Single);
+begin
+  if FStage.Pressed then
+    FStage.DragTo(NecoLocal(Sender, X, Y).X);
+end;
+
+procedure TFormMain.TabStripMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState;
+  X, Y: Single);
+begin
+  if (Button = TMouseButton.mbLeft) and FStage.Pressed then
+    FStage.ReleaseAt(NecoLocal(Sender, X, Y).X);
 end;
 
 procedure TFormMain.BuildTabButton(ATab: TNecoTab);
@@ -1070,6 +1123,12 @@ begin
   T := TNecoTab(TFmxObject(Sender).TagObject);
   if FTabs.IndexOf(T) < 0 then
     Exit;
+  // A Neco passeando por cima das abas: o clique é dela.
+  if NecoClick(Sender, Button, X, Y) then
+    Exit;
+  // Mexeu nas abas no meio de uma pegadinha com elas: a pegadinha para.
+  if FPrankTab <> nil then
+    FStage.Interrupt;
   if Button = TMouseButton.mbLeft then
   begin
     if T <> FActive then
@@ -1111,6 +1170,11 @@ var
   Cur, Idx: Integer;
   Fora: Boolean;
 begin
+  if FStage.Pressed then
+  begin
+    FStage.DragTo(NecoLocal(Sender, X, Y).X);
+    Exit;
+  end;
   if (FDragTab = nil) or (Sender <> FDragTab.Button) or not (ssLeft in Shift) or FTearPending then
     Exit;
   B := FDragTab.Button;
@@ -1156,6 +1220,11 @@ procedure TFormMain.TabButtonMouseUp(Sender: TObject; Button: TMouseButton; Shif
 begin
   if Button <> TMouseButton.mbLeft then
     Exit;
+  if FStage.Pressed then
+  begin
+    FStage.ReleaseAt(NecoLocal(Sender, X, Y).X);
+    Exit;
+  end;
   FDragTab := nil;
   if FDragging then
   begin
@@ -1174,6 +1243,11 @@ var
   T: TNecoTab;
 begin
   T := TNecoTab(TFmxObject(Sender).TagObject);
+  if (FGuardTab <> nil) and (T = FGuardTab) then
+    // Insistiu: fecha, e ela leva um tapa e sai voando.
+    FStage.Knock(1 - 2 * Random(2))
+  else if PrankGuardClose(T) then
+    Exit; // primeiro clique: ela corre e segura a aba
   // O X é filho da aba: liberar aqui dentro derrubaria o botão no meio do próprio clique.
   TThread.ForceQueue(nil,
     procedure
@@ -1185,11 +1259,42 @@ end;
 
 procedure TFormMain.NewTabClick(Sender: TObject);
 begin
-  NewTab(FSettings.HomeUrl);
+  UserNewTab;
 end;
 
 procedure TFormMain.MinClick(Sender: TObject);
 begin
+  if FMinGuard then
+  begin
+    // Insistiu: minimiza na hora, e ela leva um tapa.
+    FStage.Knock(-1);
+    NecoFrameMinimize(Self);
+    Exit;
+  end;
+  if PrankAllowed(8, 25) then
+  begin
+    // Ela segura a janela um pouco antes de deixar minimizar.
+    FMinGuard := True;
+    FStage.Cleanup :=
+      procedure
+      begin
+        FMinGuard := False;
+      end;
+    FStage.AddGoto(FStage.SeatX + 16, True);
+    FStage.Add('guard', 1500,
+      procedure
+      begin
+        FMinGuard := False;
+        TThread.ForceQueue(nil,
+          procedure
+          begin
+            if not FShuttingDown then
+              NecoFrameMinimize(Self);
+          end);
+      end);
+    FStage.Go;
+    Exit;
+  end;
   NecoFrameMinimize(Self);
 end;
 
@@ -1484,6 +1589,7 @@ begin
   if I < 0 then
     Exit;
   WasActive := ATab = FActive;
+  PrankTabGone(ATab);
   if not FShuttingDown then
     NecoApp.AddClosedTab(ATab.Url);
   if FDragTab = ATab then
@@ -1538,6 +1644,7 @@ begin
   end;
   if FMenuTab = ATab then
     FMenuTab := nil;
+  PrankTabGone(ATab);
   FTabs.Delete(I);
   // Os eventos voltam a ser religados pela janela que recebe a aba.
   ATab.OnChanged := nil;
@@ -1879,6 +1986,14 @@ begin
       begin
         UpdateProgress;
         UpdatePageMessage;
+        // Página que não abriu: a Neco fica brava.
+        if FActive.HasErrorPage then
+          case Random(3) of
+            0: FStage.Perform('fire');
+            1: FStage.Perform('kiai');
+          else
+            FStage.Perform('ouch2');
+          end;
       end;
   end;
 end;
@@ -1932,6 +2047,9 @@ end;
 procedure TFormMain.TabNavigated(Sender: TObject; const AUrl: string);
 begin
   FHistory.Add(AUrl, TNecoTab(Sender).Title);
+  // Vídeo no YouTube: às vezes ela dança. (Só enfileira a animação: seguro no callback.)
+  if (Sender = FActive) and (Pos('youtube.com/watch', LowerCase(AUrl)) > 0) and (Random(2) = 0) then
+    FStage.Perform('dance2');
   // Painéis abertos (em qualquer janela): a visita nova aparece. As linhas não têm nada
   // do motor, então refazer aqui dentro do callback é seguro.
   NecoApp.HistoryChanged;
@@ -3191,8 +3309,10 @@ begin
         CMenuShortcuts:
           TogglePanel(FPanelShortcuts);
       else
+        if Acao >= CMenuNeco then
+          NecoMenuAction(Acao - CMenuNeco)
         // A janela pode ter fechado com o menu aberto.
-        if (Acao >= CMenuTabToWindow) and (Acao - CMenuTabToWindow < Length(FMenuWindows)) and
+        else if (Acao >= CMenuTabToWindow) and (Acao - CMenuTabToWindow < Length(FMenuWindows)) and
           (FTabs.IndexOf(FMenuTab) >= 0) and WindowAlive(FMenuWindows[Acao - CMenuTabToWindow]) then
           MoveTabTo(FMenuTab, FMenuWindows[Acao - CMenuTabToWindow]);
         // CMenuLater: só fecha o aviso; a troca fica para quando fechar o navegador
@@ -3303,7 +3423,7 @@ begin
   else if (M = [ssCtrl]) and (AKey = vkT) then
     Acao := procedure
       begin
-        NewTab(FSettings.HomeUrl);
+        UserNewTab;
         FocusAddress;
       end
   else if (M = [ssCtrl]) and (AKey = vkD) then
@@ -3363,6 +3483,410 @@ begin
     Exit;
   end;
   inherited;
+end;
+
+{ A Neco apronta
+
+  O roteiro (andar, agarrar, carregar) é do TNecoStage; aqui fica o que ela faz com as
+  abas e com a janela. Regras: nunca fecha, navega nem perde nada; não apronta com a
+  janela em tela cheia, com menu aberto, arrastando aba, nem com quem está digitando;
+  clicar nela no meio da pegadinha desfaz (Cleanup). O nível de bagunça (configurações)
+  decide a chance e o intervalo; comportada não apronta. }
+
+function TFormMain.NecoLocal(ASender: TObject; X, Y: Single): TPointF;
+begin
+  Result := FStage.AbsoluteToLocal(TControl(ASender).LocalToAbsolute(TPointF.Create(X, Y)));
+end;
+
+function TFormMain.NecoClick(ASender: TObject; AButton: TMouseButton; X, Y: Single): Boolean;
+var
+  P: TPointF;
+begin
+  P := NecoLocal(ASender, X, Y);
+  Result := FStage.HitActor(P);
+  if not Result then
+    Exit;
+  if AButton = TMouseButton.mbLeft then
+    FStage.PressAt(P.X) // clique ou arrasto: decide no soltar
+  else if AButton = TMouseButton.mbRight then
+    TThread.ForceQueue(nil,
+      procedure
+      begin
+        if not FShuttingDown then
+          OpenNecoMenu;
+      end);
+end;
+
+procedure TFormMain.UserNewTab;
+var
+  T: TNecoTab;
+  I, Dest: Integer;
+begin
+  T := NewTab(FSettings.HomeUrl);
+  if FTabs.Count >= 12 then
+    // Aba demais: ela liga para reclamar.
+    FStage.Perform('phone')
+  else if (FTabs.Count >= 2) and PrankAllowed(20, 45) then
+  begin
+    // Agarra a aba nova e leva para outro lugar.
+    I := FTabs.IndexOf(T);
+    Dest := Random(FTabs.Count - 1);
+    if Dest >= I then
+      Inc(Dest);
+    PrankCarryTab(T, Dest);
+  end;
+end;
+
+function TFormMain.PrankAllowed(AChanceNormal, AChanceChaos: Integer): Boolean;
+var
+  Chance: Integer;
+begin
+  Result := False;
+  if FShuttingDown or not FStage.Active or not NecoShown or (NecoChaos = 0) or FFull or
+    FDragging or FTabDrag or (FDragTab <> nil) or FStage.Busy or FMenu.IsOpen or
+    ((FSuggest <> nil) and FSuggest.IsOpen) or not NecoFrameIsForeground(Self) then
+    Exit;
+  if TThread.GetTickCount64 - FLastPrankMs < CPrankGapMs[NecoChaos] then
+    Exit;
+  if NecoChaos = 2 then
+    Chance := AChanceChaos
+  else
+    Chance := AChanceNormal;
+  Result := Random(100) < Chance;
+  if Result then
+    FLastPrankMs := TThread.GetTickCount64;
+end;
+
+procedure TFormMain.PrankCarryTab(ATab: TNecoTab; ADest: Integer);
+begin
+  if (ATab.Button = nil) or (FTabs.Count < 2) then
+    Exit;
+  FStage.Cleanup :=
+    procedure
+    begin
+      // Desfeita no meio do caminho: a aba volta para a vaga dela.
+      FPrankTab := nil;
+      if not FShuttingDown then
+        LayoutTabStrip;
+    end;
+  FStage.AddGoto(ATab.Button.Position.X + ATab.Button.Width / 2, True);
+  FStage.Add('grab', 0,
+    procedure
+    begin
+      if (FTabs.IndexOf(ATab) < 0) or (ATab.Button = nil) then
+        Exit;
+      FPrankTab := ATab;
+      ATab.Button.BringToFront;
+      FStage.BringToFront;
+    end);
+  FStage.AddGoto(8 + ADest * FTabW + FTabW / 2, True,
+    procedure(X: Single)
+    begin
+      // A aba vai junto, presa entre a primeira e a última vaga.
+      if (FPrankTab = ATab) and (ATab.Button <> nil) then
+        ATab.Button.Position.X := EnsureRange(X - FTabW / 2, 8, 8 + (FTabs.Count - 1) * FTabW);
+    end,
+    procedure
+    var
+      Cur, Idx: Integer;
+    begin
+      if FPrankTab <> ATab then
+        Exit;
+      FPrankTab := nil;
+      Cur := FTabs.IndexOf(ATab);
+      Idx := EnsureRange(ADest, 0, FTabs.Count - 1);
+      if (Cur >= 0) and (Cur <> Idx) then
+        FTabs.Move(Cur, Idx);
+      LayoutTabStrip;
+    end);
+  case Random(4) of
+    0: FStage.Add('point');
+    1: FStage.Add('victory');
+    2: FStage.Add('salute');
+  else
+    FStage.Add('kiai');
+  end;
+  FStage.Go;
+end;
+
+function TFormMain.PrankGuardClose(ATab: TNecoTab): Boolean;
+begin
+  Result := (ATab.Button <> nil) and PrankAllowed(12, 35);
+  if not Result then
+    Exit;
+  // Corre até a aba e segura: o próximo clique no X fecha (e ela leva o tapa).
+  FGuardTab := ATab;
+  FStage.Cleanup :=
+    procedure
+    begin
+      FGuardTab := nil;
+    end;
+  FStage.AddGoto(ATab.Button.Position.X + ATab.Button.Width - 16, True);
+  FStage.Add('guard', 2600,
+    procedure
+    begin
+      FGuardTab := nil;
+    end);
+  FStage.Add('point');
+  FStage.Go;
+end;
+
+procedure TFormMain.PrankThrowTab(ATab: TNecoTab);
+begin
+  if ATab.Button = nil then
+    Exit;
+  FStage.AddGoto(ATab.Button.Position.X + ATab.Button.Width / 2, True);
+  FStage.Add('grab');
+  FStage.Add('throw', 0,
+    procedure
+    begin
+      // Mudar a aba de janela mexe em botões e janelas: fora do tique da Neco.
+      TThread.ForceQueue(nil,
+        procedure
+        begin
+          ThrowTabAway(ATab);
+        end);
+    end);
+  FStage.Add('victory');
+  FStage.Go;
+end;
+
+procedure TFormMain.ThrowTabAway(ATab: TNecoTab);
+var
+  W: TFormMain;
+  R: TRect;
+begin
+  if FShuttingDown or (FTabs.IndexOf(ATab) < 0) or (FTabs.Count < 2) then
+    Exit;
+  W := MoveTabTo(ATab, nil);
+  if (W <> nil) and NecoFrameThrowTarget(W, R) then
+    W.StartFlight(R, Self);
+end;
+
+procedure TFormMain.StartFlight(const ATo: TRect; AOrigin: TFormMain);
+var
+  IsMax: Boolean;
+begin
+  if not NecoFrameGetPlacement(Self, FFlightFrom, IsMax) then
+    Exit;
+  FFlightTo := ATo;
+  FFlightOrigin := AOrigin;
+  FFlightStart := TThread.GetTickCount64;
+  if FFlight = nil then
+  begin
+    FFlight := TTimer.Create(Self);
+    FFlight.Interval := 15;
+    FFlight.OnTimer := FlightTick;
+  end;
+  FFlight.Enabled := True;
+end;
+
+procedure TFormMain.FlightTick(Sender: TObject);
+var
+  T, E: Double;
+  Arc, L, Tp: Integer;
+  R: TRect;
+begin
+  if FShuttingDown then
+  begin
+    FFlight.Enabled := False;
+    Exit;
+  end;
+  T := Min(1.0, (TThread.GetTickCount64 - FFlightStart) / CFlightMs);
+  E := 1 - Sqr(1 - T); // freia no fim
+  Arc := Round(Sin(T * Pi) * 160); // sobe e desce, como coisa arremessada
+  L := Round(FFlightFrom.Left + (FFlightTo.Left - FFlightFrom.Left) * E);
+  Tp := Round(FFlightFrom.Top + (FFlightTo.Top - FFlightFrom.Top) * E) - Arc;
+  R := TRect.Create(L, Tp,
+    L + Round(FFlightFrom.Width + (FFlightTo.Width - FFlightFrom.Width) * E),
+    Tp + Round(FFlightFrom.Height + (FFlightTo.Height - FFlightFrom.Height) * E));
+  NecoFrameSetPlacement(Self, R);
+  if T >= 1 then
+  begin
+    FFlight.Enabled := False;
+    // Pousou: o foco volta para a janela de onde a aba saiu.
+    if (FFlightOrigin <> nil) and WindowAlive(FFlightOrigin) then
+      NecoFrameBringToFront(FFlightOrigin);
+    FFlightOrigin := nil;
+  end;
+end;
+
+procedure TFormMain.PrankTabGone(ATab: TNecoTab);
+begin
+  // A aba vai sair da janela: a pegadinha com ela acaba aqui.
+  if (ATab = FPrankTab) or (ATab = FGuardTab) then
+    FStage.Interrupt;
+  if FPrankTab = ATab then
+    FPrankTab := nil;
+  if FGuardTab = ATab then
+    FGuardTab := nil;
+end;
+
+function TFormMain.NecoPrank(AForce: Boolean): Boolean;
+var
+  T: TNecoTab;
+  Others: TArray<TNecoTab>;
+  I, Dest, R: Integer;
+  X: Single;
+begin
+  Result := False;
+  if FShuttingDown or FFull or (FTabs.Count < 2) then
+    Exit;
+  if not AForce then
+  begin
+    // Não apronta com quem está digitando.
+    if NecoSystemIdleMs < 1500 then
+      Exit;
+    if not PrankAllowed(25, 50) then
+      Exit;
+  end;
+  R := Random(100);
+  if (NecoChaos = 2) and (FTabs.Count >= 3) and (R < 20) and
+    (AForce or (NecoSystemIdleMs >= 4000)) then
+  begin
+    // Arremessa uma aba (nunca a que está aberta) para outra janela, no outro monitor.
+    Others := nil;
+    for T in FTabs do
+      if T <> FActive then
+        Others := Others + [T];
+    PrankThrowTab(Others[Random(Length(Others))]);
+  end
+  else if R < 60 then
+  begin
+    // Leva uma aba para outro lugar.
+    T := FTabs[Random(FTabs.Count)];
+    I := FTabs.IndexOf(T);
+    Dest := Random(FTabs.Count - 1);
+    if Dest >= I then
+      Inc(Dest);
+    PrankCarryTab(T, Dest);
+  end
+  else if R < 82 then
+  begin
+    // Se joga em cima de uma aba e tira um cochilo ali.
+    T := FTabs[Random(FTabs.Count)];
+    if T.Button = nil then
+      Exit;
+    X := T.Button.Position.X + T.Button.Width / 2;
+    FStage.AddGoto(X, True);
+    FStage.Add('flop');
+    FStage.Add('nap', 4000 + Random(4000));
+    FStage.Add('getup');
+    FStage.Go;
+  end
+  else
+  begin
+    // Chuta uma aba, que troca de lugar com a vizinha da esquerda.
+    I := 1 + Random(FTabs.Count - 1);
+    T := FTabs[I];
+    if T.Button = nil then
+      Exit;
+    FStage.AddGoto(T.Button.Position.X + 12, False);
+    FStage.Add('kick', 0,
+      procedure
+      var
+        J: Integer;
+      begin
+        J := FTabs.IndexOf(T);
+        if J >= 1 then
+        begin
+          FTabs.Move(J, J - 1);
+          LayoutTabStrip;
+        end;
+      end);
+    FStage.Add('victory');
+    FStage.Go;
+  end;
+  Result := True;
+end;
+
+function TFormMain.NecoRevenge: Boolean;
+var
+  T: TNecoTab;
+  I, Dest: Integer;
+begin
+  // Clicaram nela vezes demais: aponta e embaralha uma aba.
+  Result := (NecoChaos > 0) and (FTabs.Count >= 2) and not FFull;
+  if not Result then
+    Exit;
+  FStage.Add('point');
+  T := FTabs[Random(FTabs.Count)];
+  I := FTabs.IndexOf(T);
+  Dest := Random(FTabs.Count - 1);
+  if Dest >= I then
+    Inc(Dest);
+  PrankCarryTab(T, Dest);
+end;
+
+procedure TFormMain.OpenNecoMenu;
+const
+  CChaosName: array[0..2] of string = ('comportada', 'bagunceira', 'caos');
+begin
+  HideMenu;
+  HideSuggestions;
+  FMenuBox.BeginUpdate;
+  try
+    ClearMenu;
+    AddMenuRow(CMenuNeco + 0, ICO_ESTRELA, 'Dançar', '', Palette.Text, False);
+    AddMenuRow(CMenuNeco + 1, ICO_ESTRELA, 'Cuspir fogo', '', Palette.Text, False);
+    AddMenuRow(CMenuNeco + 2, ICO_ESTRELA, 'Raio dos olhos', '', Palette.Text, False);
+    AddMenuRow(CMenuNeco + 3, ICO_ESTRELA, 'Comer caranguejo', '', Palette.Text, False);
+    AddMenuRow(CMenuNeco + 4, ICO_LUA, 'Tirar um cochilo', '', Palette.Text, False);
+    if FTabs.Count >= 2 then
+      AddMenuRow(CMenuNeco + 5, ICO_CHEVRONS, 'Aprontar alguma', '', Palette.Text, False);
+    if NecoSound then
+      AddMenuRow(CMenuNeco + 6, ICO_AJUSTES, 'Sons ligados', 'desligar', Palette.Text, False)
+    else
+      AddMenuRow(CMenuNeco + 6, ICO_AJUSTES, 'Sons desligados', 'ligar', Palette.TextMuted, False);
+    AddMenuRow(CMenuNeco + 7, ICO_AJUSTES, 'Bagunça: ' + CChaosName[NecoChaos], 'trocar',
+      Palette.Text, False);
+  finally
+    FMenuBox.EndUpdate;
+  end;
+  OpenMenu;
+end;
+
+procedure TFormMain.NecoMenuAction(AAction: Integer);
+begin
+  case AAction of
+    0..4:
+      begin
+        FStage.Interrupt;
+        case AAction of
+          0:
+            if Random(2) = 0 then
+              FStage.Add('dance')
+            else
+              FStage.Add('dance2');
+          1: FStage.Add('fire');
+          2:
+            begin
+              FStage.Add('charge');
+              FStage.Add('beam');
+            end;
+          3: FStage.Add('crab');
+        else
+          FStage.Add('nap', 8000);
+          FStage.Add('getup');
+        end;
+        FStage.Go;
+      end;
+    5:
+      begin
+        FStage.Interrupt;
+        NecoPrank(True);
+      end;
+    6:
+      begin
+        FSettings.NecoSound := not FSettings.NecoSound;
+        SettingsChanged(nil, scNeco); // o app aplica, grava e avisa as janelas
+      end;
+    7:
+      begin
+        FSettings.NecoChaos := (FSettings.NecoChaos + 1) mod 3;
+        SettingsChanged(nil, scNeco);
+      end;
+  end;
 end;
 
 end.

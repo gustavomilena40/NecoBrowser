@@ -50,6 +50,8 @@ type
     FForms: TNecoOptionRow;
     FPasswords: TNecoOptionRow;
     FNeco: TNecoOptionRow;
+    FNecoSound: TNecoOptionRow;
+    FNecoChaos: array[0..2] of TNecoOptionRow;
     FAutoUpdate: TNecoOptionRow;
     FDefaultBrowser: TNecoOptionRow;
     FNecoSprite: TNecoSprite;
@@ -270,6 +272,10 @@ begin
   {$ELSE}
   FNeco := Option(True, 'Mostrar a Neco', 'na faixa de abas, nos painéis e na página de erro');
   {$ENDIF}
+  FNecoSound := Option(True, 'Sons da Neco', 'vozes e barulhos do jogo');
+  FNecoChaos[0] := Option(False, 'Comportada', 'só aparições, de vez em quando');
+  FNecoChaos[1] := Option(False, 'Bagunceira', 'aparece mais e às vezes apronta com as abas');
+  FNecoChaos[2] := Option(False, 'Caos', 'apronta o tempo todo (clique nela para desfazer)');
   Stage := TLayout.Create(Self);
   Stage.Height := 120;
   Stage.HitTest := False;
@@ -309,6 +315,7 @@ procedure TNecoSettingsPanel.RowClick(Sender: TObject);
 var
   E: TNecoSearchEngine;
   T: TNecoTheme;
+  I: Integer;
 begin
   for E := Low(TNecoSearchEngine) to High(TNecoSearchEngine) do
     if (Sender = FSearch[E]) and (FSettings.SearchEngine <> E) then
@@ -352,6 +359,17 @@ begin
     FSettings.NecoShown := not FSettings.NecoShown;
     DoChanged(scNeco);
   end;
+  if Sender = FNecoSound then
+  begin
+    FSettings.NecoSound := not FSettings.NecoSound;
+    DoChanged(scNeco);
+  end;
+  for I := 0 to High(FNecoChaos) do
+    if (Sender = FNecoChaos[I]) and (FSettings.NecoChaos <> I) then
+    begin
+      FSettings.NecoChaos := I;
+      DoChanged(scNeco);
+    end;
   if Sender = FDefaultBrowser then
     DoChanged(scDefaultBrowser); // o form registra e abre a tela do Windows
   if Sender = FAutoUpdate then
@@ -372,6 +390,7 @@ procedure TNecoSettingsPanel.Refresh;
 var
   E: TNecoSearchEngine;
   T: TNecoTheme;
+  I: Integer;
 begin
   if FSettings = nil then
     Exit;
@@ -386,6 +405,9 @@ begin
   FForms.Checked := FSettings.FormAutofill;
   FPasswords.Checked := FSettings.SavePasswords;
   FNeco.Checked := FSettings.NecoShown;
+  FNecoSound.Checked := FSettings.NecoSound;
+  for I := 0 to High(FNecoChaos) do
+    FNecoChaos[I].Checked := FSettings.NecoChaos = I;
   if FAutoUpdate <> nil then
     FAutoUpdate.Checked := FSettings.AutoUpdate;
   FNecoSprite.Repaint;

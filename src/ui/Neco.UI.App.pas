@@ -255,6 +255,8 @@ begin
     NecoInstanceListen(FSettings.DataDir, OpenFromOtherProcess);
   NecoSetTheme(FSettings.Theme);
   NecoSetShown(FSettings.NecoShown);
+  NecoSetSound(FSettings.NecoSound);
+  NecoSetChaos(FSettings.NecoChaos);
 
   Cfg.WebDataDir := FSettings.WebDataDir;
   Cfg.DownloadsDir := FSettings.DownloadsDir;
@@ -490,7 +492,11 @@ begin
     scBlocker:
       ApplyAdExtension;
     scNeco:
-      NecoSetShown(FSettings.NecoShown);
+      begin
+        NecoSetShown(FSettings.NecoShown);
+        NecoSetSound(FSettings.NecoSound);
+        NecoSetChaos(FSettings.NecoChaos);
+      end;
     scAutoUpdate:
       if FUpdateTimer <> nil then
       begin

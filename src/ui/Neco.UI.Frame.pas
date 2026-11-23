@@ -73,6 +73,9 @@ procedure NecoFrameMakeIndependent(AForm: TCommonCustomForm);
 /// físicos a partir do canto dela, embaixo do cursor e passa o arrasto ao Windows ("mover
 /// janela"). A janela segue o mouse até soltar; Esc cancela. AGrabX < 0: não move antes.
 procedure NecoFrameStartSystemDrag(AForm: TCommonCustomForm; AGrabX, AGrabY: Integer);
+/// Para onde a Neco arremessa a janela: no meio de outro monitor (sorteado), ou, com um
+/// monitor só, no lado oposto da tela. Mesmo tamanho (encolhe se não couber).
+function NecoFrameThrowTarget(AForm: TCommonCustomForm; out ABounds: TRect): Boolean;
 /// Abre o arquivo com o programa padrão do sistema.
 procedure NecoShellOpen(const APath: string);
 /// Inicia um programa com parâmetros (sem esperar).
@@ -85,7 +88,7 @@ implementation
 {$IFDEF MSWINDOWS}
 uses
   Winapi.Windows, Winapi.Messages, Winapi.CommCtrl, Winapi.ShellAPI, Winapi.MultiMon, FMX.Platform.Win,
-  Neco.Core.Trace;
+  System.Math, Neco.Core.Trace;
 
 type
   /// Estado da barra de uma janela. Vai no dwRefData da subclasse: nasce no NecoFrameAttach
@@ -256,6 +259,15 @@ begin
     WM_EXITSIZEMOVE:
       if Assigned(S.OnMove) then
         S.OnMove(True);
+    WM_WINDOWPOSCHANGED:
+      // A janela principal minimizou: o FMX (TPlatformWin.MinimizeApp) mostraria a janela
+      // oculta do app e minimizaria todas as outras. Com as janelas independentes, a do app
+      // é ferramenta sem botão na barra de tarefas e ficava como barrinha de título presa
+      // no canto da tela (visto em 2026-11-23). Para o form principal minimizado o FMX não
+      // faz mais nada além do padrão, então pular ele só tira isso.
+      if IsIconic(hWnd) and (Application <> nil) and (Application.MainForm <> nil) and
+        (FormToHWND(Application.MainForm) = hWnd) then
+        Exit(DefWindowProc(hWnd, uMsg, wParam, lParam));
     WM_NCDESTROY:
       begin
         RemoveWindowSubclass(hWnd, @FrameProc, uIdSubclass);
@@ -627,6 +639,65 @@ begin
   NecoTrace(Format('arrasto do sistema: hwnd=%x em %d,%d', [NativeUInt(W), P.X, P.Y]));
 end;
 
+type
+  TMonitorList = TArray<HMONITOR>;
+  PMonitorList = ^TMonitorList;
+
+function CollectMonitor(AMon: HMONITOR; ADC: HDC; ARect: PRect; AData: LPARAM): BOOL; stdcall;
+begin
+  PMonitorList(AData)^ := PMonitorList(AData)^ + [AMon];
+  Result := True;
+end;
+
+function NecoFrameThrowTarget(AForm: TCommonCustomForm; out ABounds: TRect): Boolean;
+var
+  W: HWND;
+  R, Work: TRect;
+  Cur: HMONITOR;
+  Mons, Others: TMonitorList;
+  M: HMONITOR;
+  MI: TMonitorInfo;
+  Wd, Ht, L, T: Integer;
+begin
+  ABounds := TRect.Empty;
+  W := FormToHWND(AForm);
+  if (W = 0) or not GetWindowRect(W, R) then
+    Exit(False);
+  Cur := MonitorFromWindow(W, MONITOR_DEFAULTTONEAREST);
+  Mons := nil;
+  EnumDisplayMonitors(0, nil, TMonitorEnumProc(@CollectMonitor), LPARAM(@Mons));
+  Others := nil;
+  for M in Mons do
+    if M <> Cur then
+      Others := Others + [M];
+  MI.cbSize := SizeOf(MI);
+  if Length(Others) > 0 then
+    M := Others[Random(Length(Others))]
+  else
+    M := Cur;
+  if not GetMonitorInfo(M, @MI) then
+    Exit(False);
+  Work := MI.rcWork;
+  Wd := Min(R.Width, Work.Width - 40);
+  Ht := Min(R.Height, Work.Height - 40);
+  if M <> Cur then
+  begin
+    L := Work.Left + (Work.Width - Wd) div 2;
+    T := Work.Top + (Work.Height - Ht) div 2;
+  end
+  else
+  begin
+    // Um monitor só: vai para o outro lado da tela.
+    if (R.Left + R.Right) div 2 < (Work.Left + Work.Right) div 2 then
+      L := Work.Right - Wd - 20
+    else
+      L := Work.Left + 20;
+    T := Work.Top + 20 + Random(Max(1, Work.Height - Ht - 40));
+  end;
+  ABounds := TRect.Create(L, T, L + Wd, T + Ht);
+  Result := True;
+end;
+
 procedure NecoShellOpen(const APath: string);
 begin
   if APath <> '' then
@@ -737,6 +808,12 @@ end;
 
 procedure NecoFrameStartSystemDrag(AForm: TCommonCustomForm; AGrabX, AGrabY: Integer);
 begin
+end;
+
+function NecoFrameThrowTarget(AForm: TCommonCustomForm; out ABounds: TRect): Boolean;
+begin
+  ABounds := TRect.Empty;
+  Result := False;
 end;
 
 procedure NecoShellOpen(const APath: string);
