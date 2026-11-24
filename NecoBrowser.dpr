@@ -2,6 +2,8 @@
 
 uses
   System.StartUpCopy,
+  // Antes do FMX: prepara a sk4d.dll embutida para o Skia (máquina sem Delphi).
+  Neco.UI.SkiaDll in 'src\ui\Neco.UI.SkiaDll.pas',
   FMX.Forms,
   FMX.Skia,
   Neco.Core.Trace in 'src\core\Neco.Core.Trace.pas',
