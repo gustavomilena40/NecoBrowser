@@ -43,6 +43,8 @@ type
     Cells, W, H, AnchorX, FloorY, Cols: Integer;
     Loop: Boolean;
     LoopTo: Integer;                 // passo para onde o laço volta
+    Deep: Integer;                   // 0 = pés na faixa; 1 = desce até a base do palco e
+                                     // encolhe para caber; 2 = desce, sem encolher
     Steps: TArray<Integer>;          // célula de cada passo (-1 = passo sem imagem)
     StepMs: TArray<Integer>;
     Voices: TArray<TArray<string>>;  // por passo: vozes (toca uma, sorteada)
@@ -66,6 +68,18 @@ type
 
   TNecoMove = (nmStay, nmCross, nmGoto, nmFly);
 
+  /// Uma Neco invocada: só enfeite (não leva clique), anda sozinha e some.
+  TNecoMinion = record
+    Play: TNecoPlayer;
+    X: Single;
+    Speed: Single;     // px lógicos por segundo, com sinal (0 = fica parada)
+    Face: Integer;
+    DelayMs: Double;   // > 0: ainda não apareceu
+    LifeMs: Double;    // parada: some quando acaba; andando: some ao sair da faixa
+    HopH: Single;      // > 0: vai pulando em arcos dessa altura (px lógicos)
+    AgeMs: Double;
+  end;
+
   TNecoStep = record
     Anim: string;
     Move: TNecoMove;
@@ -74,6 +88,9 @@ type
     MinMs: Integer;   // > 0: o passo dura isso; 0: uma passada da animação
     OnMove: TProc<Single>; // a cada quadro, com a posição dela (carregar uma aba)
     OnDone: TProc;
+    Face: Integer;    // nmStay: 1/-1 = vira para a direita/esquerda antes; 0 = como está
+    HitMs: Integer;   // OnHit roda quando o passo chega a esse tempo (o golpe acerta)
+    OnHit: TProc;
   end;
 
   TNecoStage = class(TControl)
@@ -111,12 +128,22 @@ type
     FDragMs: Int64;
     FPokes: Integer;
     FLastPokeMs: Int64;
+    FMinions: TList<TNecoMinion>;
+    FFloor: Single;
+    procedure TickMinions(ADt: Double);
+    procedure DrawActor(AAnim: TNecoAnim; ACell: Integer; AX: Single; AFace: Integer;
+      ALift: Single);
+    function AnimRect(A: TNecoAnim; AX: Single; AFace: Integer; ALift: Single;
+      out AScale: Single): TRectF;
+    function FloorLine: Single;
+    procedure SetFloor(AValue: Single);
     procedure Tick(Sender: TObject);
     procedure Play(const AName: string);
     procedure NextStep;
     procedure StepDone;
     function BaseAnim: string;
     procedure PlanEvent;
+    procedure RunEvent(AIndex: Integer);
     procedure ScheduleNext(ANow: Int64; AFirst: Boolean = False);
     function RefScale: Single;
     function ActorRect: TRectF;
@@ -159,6 +186,11 @@ type
     { Roteiro: enfileira passos e chama Go. Animação que não existe vira 'idle' (o OnDone
       roda do mesmo jeito). }
     procedure Add(const AAnim: string; AMinMs: Integer = 0; const AOnDone: TProc = nil);
+    /// Golpe no lugar, virada para AFace (1 = direita, -1 = esquerda). AOnHit roda AHitMs
+    /// depois do início, no instante em que o golpe acerta.
+    procedure AddAttack(const AAnim: string; AFace, AHitMs: Integer; const AOnHit: TProc);
+    /// Até onde o laser dos olhos ('beam') alcança, a partir dos pés (coordenadas do controle).
+    function BeamReach: Single;
     /// Vai até AX andando (ou correndo), olhando para onde vai. AAnim troca a animação
     /// (ex.: carregando algo). AOnMove recebe a posição a cada quadro.
     procedure AddGoto(AX: Single; ARun: Boolean; const AOnMove: TProc<Single> = nil;
@@ -169,7 +201,23 @@ type
     procedure AddFly(AVel: Single);
     /// Começa o roteiro (se ela não estiver no meio de um passo).
     procedure Go;
+    /// Chama outra Neco: aparece em AX (pés) daqui a ADelayMs e anda com ASpeed (px/s, com
+    /// sinal; 0 = fica parada, olhando para AFace). Andando, some ao sair da faixa; parada,
+    /// some depois de ALifeMs (0 = uma passada da animação). Não para com o Interrupt.
+    procedure Summon(const AAnim: string; AX, ASpeed: Single; AFace: Integer = 1;
+      ADelayMs: Integer = 0; ALifeMs: Integer = 0; AHop: Single = 0);
+    /// Mergulha no chão onde está e sai em AX.
+    procedure AddDive(AX: Single);
+    /// Some com as Necos invocadas.
+    procedure ClearSummons;
+    /// Catálogo (menu do botão direito): faz a aparição AIndex (0..NecoEventCount-1) agora.
+    procedure PlayEvent(AIndex: Integer);
+    /// Catálogo: toca uma animação avulsa agora (nome de NecoAnimNames).
+    procedure PlayAnim(const AName: string);
 
+    /// Linha do chão (a base da faixa das abas). O controle pode ser mais alto que ela:
+    /// as animações grandes (Deep) descem até a base dele. 0 = a base do controle.
+    property Floor: Single read FFloor write SetFloor;
     /// Centro do assento, em coordenadas do controle.
     property SeatX: Single read FSeatX write SetSeatX;
     /// Onde ela está agora (pés), em coordenadas do controle.
@@ -231,6 +279,13 @@ function NecoSound: Boolean;
 procedure NecoSetChaos(AValue: Integer);
 function NecoChaos: Integer;
 
+/// Catálogo: as aparições (com o que ela faz junto) e as animações, para o menu.
+function NecoEventCount: Integer;
+function NecoEventLabel(AIndex: Integer): string;
+/// Nomes das animações carregadas, na ordem do gerador.
+function NecoAnimNames: TArray<string>;
+function NecoAnimLabel(const AName: string): string;
+
 implementation
 
 {$R NecoSprites.res}
@@ -258,6 +313,7 @@ const
 
 var
   GAnims: TObjectDictionary<string, TNecoAnim>;
+  GAnimOrder: TArray<string>;
   GSounds: TDictionary<string, Integer>; // recurso -> duração em ms
   GLoaded: Boolean;
   GShown: Boolean = True;
@@ -447,6 +503,10 @@ begin
       A := TNecoAnim.Create;
       try
         A.Name := F[0];
+        if (A.Name = 'roll') or (A.Name = 'bigface') or (A.Name = 'm_giant') then
+          A.Deep := 1
+        else if A.Name = 'm_earth' then
+          A.Deep := 2;
         A.Cells := StrToInt(F[2]);
         A.W := StrToInt(F[3]);
         A.H := StrToInt(F[4]);
@@ -477,6 +537,8 @@ begin
       end;
       RS.Free;
       if A <> nil then
+        if not GAnims.ContainsKey(A.Name) then
+          GAnimOrder := GAnimOrder + [A.Name];
         GAnims.AddOrSetValue(A.Name, A);
     end;
   finally
@@ -567,6 +629,7 @@ begin
   inherited Create(AOwner);
   HitTest := False;
   FQueue := TQueue<TNecoStep>.Create;
+  FMinions := TList<TNecoMinion>.Create;
   LoadSprites;
   FActive := (Anim('idle') <> nil);
   FFace := 1;
@@ -589,6 +652,7 @@ destructor TNecoStage.Destroy;
 begin
   Stop;
   FQueue.Free;
+  FMinions.Free;
   inherited;
 end;
 
@@ -662,6 +726,28 @@ begin
   Enqueue(S);
 end;
 
+procedure TNecoStage.AddAttack(const AAnim: string; AFace, AHitMs: Integer; const AOnHit: TProc);
+var
+  S: TNecoStep;
+begin
+  S := Default(TNecoStep);
+  S.Anim := AAnim;
+  S.Move := nmStay;
+  S.Face := AFace;
+  S.HitMs := AHitMs;
+  S.OnHit := AOnHit;
+  Enqueue(S);
+end;
+
+function TNecoStage.BeamReach: Single;
+const
+  // Do pé até o ponto de impacto do laser, em px do sprite: impacto em x = 754 no
+  // Sprites/mbaacc/laser/laser.json, pés em x = 129 (o mesmo quadro de 256 px).
+  CBeamReachPx = 625;
+begin
+  Result := CBeamReachPx * RefScale;
+end;
+
 procedure TNecoStage.AddGoto(AX: Single; ARun: Boolean; const AOnMove: TProc<Single>;
   const AOnDone: TProc; const AAnim: string);
 var
@@ -709,6 +795,117 @@ begin
   Enqueue(S);
 end;
 
+procedure TNecoStage.Summon(const AAnim: string; AX, ASpeed: Single; AFace: Integer;
+  ADelayMs, ALifeMs: Integer; AHop: Single);
+var
+  M: TNecoMinion;
+  A: TNecoAnim;
+begin
+  A := Anim(AAnim);
+  if (A = nil) or not FActive or not GShown or (FMinions.Count >= 12) then
+    Exit;
+  M := Default(TNecoMinion);
+  M.Play.Start(A, False);
+  M.X := AX;
+  M.Speed := ASpeed;
+  if ASpeed > 0 then
+    M.Face := 1
+  else if ASpeed < 0 then
+    M.Face := -1
+  else if AFace < 0 then
+    M.Face := -1
+  else
+    M.Face := 1;
+  M.DelayMs := ADelayMs;
+  M.LifeMs := ALifeMs;
+  M.HopH := AHop;
+  FMinions.Add(M);
+end;
+
+procedure TNecoStage.AddDive(AX: Single);
+var
+  S: TNecoStep;
+  T: Single;
+begin
+  if (Anim('divein') = nil) or (Anim('diveout') = nil) then
+  begin
+    AddGoto(AX, True);
+    Exit;
+  end;
+  T := EnsureRange(AX, 8, RightLimit);
+  S := Default(TNecoStep);
+  S.Anim := 'divein';
+  S.Move := nmStay;
+  S.OnDone :=
+    procedure
+    begin
+      // Debaixo do chão: aparece no outro lugar, olhando para onde ia.
+      if T < FX then
+        FFace := -1
+      else
+        FFace := 1;
+      FX := T;
+    end;
+  Enqueue(S);
+  S := Default(TNecoStep);
+  S.Anim := 'diveout';
+  S.Move := nmStay;
+  Enqueue(S);
+end;
+
+procedure TNecoStage.ClearSummons;
+begin
+  if FMinions.Count > 0 then
+  begin
+    FMinions.Clear;
+    Repaint;
+  end;
+end;
+
+procedure TNecoStage.TickMinions(ADt: Double);
+var
+  I: Integer;
+  M: TNecoMinion;
+  Gone: Boolean;
+  Sc: Single;
+begin
+  Sc := RefScale;
+  for I := FMinions.Count - 1 downto 0 do
+  begin
+    M := FMinions[I];
+    if M.DelayMs > 0 then
+    begin
+      M.DelayMs := M.DelayMs - ADt;
+      FMinions[I] := M;
+      Continue;
+    end;
+    M.Play.Advance(ADt, False);
+    M.AgeMs := M.AgeMs + ADt;
+    if M.Speed <> 0 then
+    begin
+      M.X := M.X + M.Speed * ADt / 1000;
+      // Andando, a animação fica em laço até sair da faixa (a com laço próprio segue nele).
+      if M.Play.Ended then
+        M.Play.Start(M.Play.Anim, False);
+      Gone := ((M.Speed > 0) and (M.X - M.Play.Anim.W * Sc > Width)) or
+        ((M.Speed < 0) and (M.X + M.Play.Anim.W * Sc < 0));
+    end
+    else if M.LifeMs > 0 then
+    begin
+      M.LifeMs := M.LifeMs - ADt;
+      if M.Play.Ended then
+        M.Play.Start(M.Play.Anim, False);
+      Gone := M.LifeMs <= 0;
+    end
+    else
+      Gone := M.Play.Ended or (M.Play.Passes >= 1);
+    if Gone then
+      FMinions.Delete(I)
+    else
+      FMinions[I] := M;
+  end;
+end;
+
 procedure TNecoStage.Go;
 begin
   if FActive and GShown and not FInStep and not FHeld then
@@ -723,8 +920,13 @@ begin
   begin
     FInStep := False;
     if Abs(FX - FSeatX) > 2 then
-      // Acabou o roteiro longe do assento: volta andando.
-      AddGoto(FSeatX, False)
+    begin
+      // Acabou o roteiro longe do assento: volta andando (ou, de longe, mergulhando).
+      if (Abs(FX - FSeatX) > 120) and (Random(3) = 0) then
+        AddDive(FSeatX)
+      else
+        AddGoto(FSeatX, False);
+    end
     else
     begin
       FX := FSeatX;
@@ -739,6 +941,9 @@ begin
   FStepMs := 0;
   A := Anim(FStep.Anim);
   case FStep.Move of
+    nmStay:
+      if FStep.Face <> 0 then
+        FFace := FStep.Face;
     nmCross:
       begin
         FFace := 1;
@@ -773,6 +978,7 @@ begin
   Done := FStep.OnDone;
   FStep.OnDone := nil;
   FStep.OnMove := nil;
+  FStep.OnHit := nil;
   if FStep.Move = nmCross then
     FX := FSeatX; // atravessou: reaparece no assento
   FInStep := False;
@@ -793,6 +999,7 @@ begin
   FInStep := False;
   FStep.OnDone := nil;
   FStep.OnMove := nil;
+  FStep.OnHit := nil;
   if Assigned(C) then
     C();
 end;
@@ -811,7 +1018,11 @@ type
   TNecoEvent = (evShadow, evSlide, evDash, evFlip, evDance, evTurn, evDance2, evShubaba,
     evLoaf, evSway, evPose, evCrab, evPhone, evBeam, evFire, evPoint, evVictory, evKiai,
     evCharge, evSalute, evLookback, evJump, evKick, evEntrance, evPopup, evWander, evNapAway,
-    evLap, evFlop);
+    evLap, evFlop,
+    // especiais
+    evRoll, evFire2, evBigFace, evKicks, evDive, evCatPunch,
+    // invocações
+    evGang, evPhoneRush, evFlyCall, evDanceParty, evPrincess, evShadowCall, evGiant, evTrain);
 
 const
   // Peso de cada aparição no sorteio.
@@ -819,13 +1030,147 @@ const
     3, 6, 5, 6, 5, 4, 5, 5,
     5, 4, 4, 4, 4, 3, 3, 3, 3, 3,
     3, 4, 4, 4, 3, 2, 2, 9, 4,
-    4, 4);
+    4, 4,
+    3, 3, 3, 3, 3, 3,
+    4, 4, 3, 3, 2, 2, 2, 3);
+
+const
+  CEventLabel: array[TNecoEvent] of string = (
+    'Gato-sombra atravessa', 'Atravessa deslizando', 'Atravessa num borrão', 'Cambalhota',
+    'Dancinha', 'Vira e faz pose', 'Dança do jogo', 'Socos rápidos',
+    'Bolinha de gato', 'Balança os braços', 'Pose de luta', 'Come caranguejo',
+    'Fala no telefone', 'Laser dos olhos', 'Cospe fogo', 'Aponta: é você!', 'Vitória', 'Grito',
+    'Junta energia e ataca', 'Continência', 'Olha para trás', 'Pulo', 'Chute', 'Entrada da luta',
+    'Brota do chão', 'Passeia pelas abas', 'Cochilo numa aba',
+    'Corre até a ponta', 'Barrigada',
+    'Nyampsey Roll (tornado)', 'Labareda comprida', 'Cabeçona', 'Rajada de patinhas',
+    'Mergulha no chão', 'Soco de gato',
+    'Invoca: três Necos-foguete', 'Invoca: reforço correndo', 'Invoca: gato voador',
+    'Invoca: festa', 'Invoca: Neco Archetype: Earth', 'Invoca: pano-fantasma', 'Invoca: Neco gigante',
+    'Invoca: trem de Necos');
+
+function NecoEventCount: Integer;
+begin
+  Result := Ord(High(TNecoEvent)) + 1;
+end;
+
+function NecoEventLabel(AIndex: Integer): string;
+begin
+  if (AIndex >= 0) and (AIndex < NecoEventCount) then
+    Result := CEventLabel[TNecoEvent(AIndex)]
+  else
+    Result := '';
+end;
+
+function NecoAnimNames: TArray<string>;
+begin
+  LoadSprites;
+  Result := Copy(GAnimOrder);
+end;
+
+function NecoAnimLabel(const AName: string): string;
+const
+  CLabels: array[0..66, 0..1] of string = (
+    ('idle', 'parada'),
+    ('hop', 'pulinhos (carregando)'),
+    ('sink', 'afunda no chão'),
+    ('emerge', 'brota do chão'),
+    ('slide', 'desliza'),
+    ('dash', 'borrão'),
+    ('shadow', 'gato-sombra'),
+    ('flip', 'cambalhota'),
+    ('dance', 'dancinha'),
+    ('turn', 'vira e faz pose'),
+    ('lazy', 'deitada'),
+    ('cheer', 'comemora'),
+    ('taunt', 'ri'),
+    ('stretcher', 'na maca'),
+    ('tumble', 'tombo'),
+    ('walk', 'anda'),
+    ('run', 'corre'),
+    ('ouch', 'tapa na cabeça'),
+    ('ouch2', 'soco na barriga'),
+    ('guard', 'se defende'),
+    ('point', 'aponta'),
+    ('punch', 'soco de gato'),
+    ('kick', 'chute'),
+    ('shubaba', 'socos rápidos'),
+    ('held', 'pendurada'),
+    ('blown', 'sai rodopiando'),
+    ('getup', 'levanta'),
+    ('victory', 'vitória'),
+    ('dance2', 'dança do jogo'),
+    ('beam', 'laser'),
+    ('fire', 'cospe fogo'),
+    ('crab', 'caranguejo'),
+    ('phone', 'telefone'),
+    ('loaf', 'bolinha'),
+    ('loaf2', 'bolinha (longa)'),
+    ('sway', 'balança'),
+    ('pose', 'pose de luta'),
+    ('flop', 'barrigada'),
+    ('popup', 'brota (gato voador)'),
+    ('entrance', 'entrada'),
+    ('grab', 'agarra e arremessa'),
+    ('throw', 'arremesso no ar'),
+    ('jump', 'pulo'),
+    ('kiai', 'grito'),
+    ('charge', 'junta energia'),
+    ('salute', 'continência'),
+    ('hooray', 'festeja e cai'),
+    ('nap', 'dorme'),
+    ('lookback', 'olha para trás'),
+    ('roll', 'Nyampsey Roll'),
+    ('fire2', 'labareda'),
+    ('bigface', 'cabeçona'),
+    ('kicks', 'rajada de patinhas'),
+    ('dive', 'mergulho'),
+    ('divein', 'mergulha (some)'),
+    ('diveout', 'sai do chão'),
+    ('catpunch', 'soco de gato 3'),
+    ('summon', 'chama as Necos'),
+    ('phoneex', 'telefone (reforço)'),
+    ('callfly', 'chama o gato voador'),
+    ('m_run', 'Neco invocada: correndo'),
+    ('m_rocket', 'Neco-foguete'),
+    ('m_fly', 'Neco invocada: pulando'),
+    ('m_pop', 'Neco invocada: brota e festeja'),
+    ('m_earth', 'Neco Archetype: Earth (luz)'),
+    ('m_shadow', 'pano-fantasma'),
+    ('m_giant', 'Neco gigante'));
+var
+  I: Integer;
+begin
+  for I := Low(CLabels) to High(CLabels) do
+    if CLabels[I, 0] = AName then
+      Exit(CLabels[I, 1]);
+  Result := AName;
+end;
+
+procedure TNecoStage.PlayEvent(AIndex: Integer);
+begin
+  if not FActive or not GShown or (AIndex < 0) or (AIndex >= NecoEventCount) then
+    Exit;
+  Interrupt;
+  FLazy := False;
+  RunEvent(AIndex);
+  Go;
+end;
+
+procedure TNecoStage.PlayAnim(const AName: string);
+begin
+  if not FActive or not GShown or (Anim(AName) = nil) then
+    Exit;
+  Interrupt;
+  FLazy := False;
+  Add(AName);
+  Go;
+end;
 
 procedure TNecoStage.PlanEvent;
 var
   E: TNecoEvent;
   Total, R: Integer;
-  Spot: Single;
 begin
   // Sorteio pelo peso, sem repetir a última.
   repeat
@@ -841,11 +1186,28 @@ begin
     end;
   until Ord(E) <> FLastEvent;
   FLastEvent := Ord(E);
+  RunEvent(Ord(E));
+end;
+
+procedure TNecoStage.RunEvent(AIndex: Integer);
+var
+  E: TNecoEvent;
+  Spot, X0, Sc: Single;
+  Dir: Integer;
+begin
+  E := TNecoEvent(AIndex);
   // Um ponto qualquer em cima das abas.
   if FSeatX > 140 then
     Spot := 40 + Random(Round(FSeatX - 120))
   else
     Spot := FSeatX;
+  // As invocadas vão para o lado das abas (o assento fica na ponta direita).
+  X0 := FX;
+  if X0 > Width / 2 then
+    Dir := -1
+  else
+    Dir := 1;
+  Sc := RefScale;
   case E of
     evShadow:
       begin
@@ -902,14 +1264,21 @@ begin
       end;
     evWander:
       begin
-        // Passeia até um ponto das abas, faz alguma coisa lá e volta.
-        AddGoto(Spot, False);
-        Add(Pick(['lookback', 'sway', 'pose', 'phone', 'crab', 'shubaba', 'kiai', 'dance2', 'salute']));
+        // Passeia até um ponto das abas (às vezes mergulhando), faz alguma coisa lá e volta.
+        if Random(3) = 0 then
+          AddDive(Spot)
+        else
+          AddGoto(Spot, False);
+        Add(Pick(['lookback', 'sway', 'pose', 'phone', 'crab', 'shubaba', 'kiai', 'dance2', 'salute',
+          'catpunch', 'kicks']));
       end;
     evNapAway:
       begin
         // Tira um cochilo em cima de uma aba.
-        AddGoto(Spot, False);
+        if Random(3) = 0 then
+          AddDive(Spot)
+        else
+          AddGoto(Spot, False);
         Add('nap', 5000 + Random(6000));
         Add('getup');
       end;
@@ -925,6 +1294,124 @@ begin
         AddGoto(Spot, True);
         Add('flop');
         Add('getup');
+      end;
+    evRoll: AddAttack('roll', Dir, 0, nil);
+    evFire2: AddAttack('fire2', Dir, 0, nil);
+    evBigFace: Add('bigface');
+    evKicks: AddAttack('kicks', Dir, 0, nil);
+    evDive:
+      begin
+        // Mergulha e sai lá nas abas.
+        AddDive(Spot);
+        Add(Pick(['hooray', 'kiai', 'salute', 'lookback', 'point']));
+      end;
+    evCatPunch: AddAttack('catpunch', Dir, 0, nil);
+    evGang:
+      begin
+        // "Chegou a vez de vocês!": três Necos saem rolando para as abas.
+        AddAttack('summon', Dir, 180,
+          procedure
+          begin
+            // Viram foguete e só param no fim das abas.
+            Summon('m_rocket', X0 + Dir * 10 * Sc, Dir * 260, Dir, 0);
+            Summon('m_rocket', X0 + Dir * 10 * Sc, Dir * 320, Dir, 180);
+            Summon('m_rocket', X0 + Dir * 10 * Sc, Dir * 380, Dir, 360);
+          end);
+        Add('salute');
+      end;
+    evPhoneRush:
+      begin
+        // Liga pedindo reforço: uma fila de Necos passa correndo.
+        AddAttack('phoneex', Dir, 450,
+          procedure
+          var
+            I, N: Integer;
+            From: Single;
+          begin
+            N := 3 + Random(3);
+            // Vêm de trás dela (de fora da faixa) e atravessam tudo.
+            if Dir < 0 then
+              From := Width + 30
+            else
+              From := -30;
+            for I := 0 to N - 1 do
+              Summon('m_run', From, Dir * (230 + Random(80)), Dir, I * 260);
+          end);
+        Add('point');
+      end;
+    evFlyCall:
+      begin
+        AddAttack('callfly', Dir, 300,
+          procedure
+          begin
+            Summon('m_fly', X0, Dir * 110, Dir, 0, 0, 16);
+          end);
+        Add('cheer');
+      end;
+    evDanceParty:
+      begin
+        // Duas Necos brotam do chão do lado dela e festejam juntas.
+        AddAttack('kiai', Dir, 200,
+          procedure
+          begin
+            Summon('m_pop', X0 + Dir * 34 * Sc, 0, -Dir, 0, 3400);
+            Summon('m_pop', X0 + Dir * 64 * Sc, 0, -Dir, 250, 3200);
+          end);
+        Add('dance2');
+      end;
+    evPrincess:
+      begin
+        AddAttack('phoneex', Dir, 450,
+          procedure
+          begin
+            // A Archetype: Earth chega e solta a coluna de luz.
+            Summon('m_earth', X0 + Dir * 70 * Sc, 0, -Dir, 0);
+          end);
+        Add('salute');
+        Add('hooray');
+      end;
+    evShadowCall:
+      begin
+        AddAttack('phoneex', Dir, 450,
+          procedure
+          var
+            From: Single;
+          begin
+            if Dir < 0 then
+              From := Width + 80
+            else
+              From := -80;
+            Summon('m_shadow', From, Dir * 200, Dir, 0);
+          end);
+        Add('lookback');
+      end;
+    evGiant:
+      begin
+        Add('charge');
+        AddAttack('kiai', Dir, 100,
+          procedure
+          begin
+            Summon('m_giant', X0 + Dir * 70 * Sc, 0, -Dir, 0, 1600);
+          end);
+        Add('victory');
+      end;
+    evTrain:
+      begin
+        // Trem de Necos: três pulando atravessam a faixa inteira.
+        AddAttack('summon', Dir, 180,
+          procedure
+          var
+            From: Single;
+          begin
+            if Dir < 0 then
+              From := Width + 30
+            else
+              From := -30;
+            Summon('m_fly', From, Dir * 150, Dir, 0, 0, 14);
+            Summon('m_fly', From, Dir * 150, Dir, 300, 0, 14);
+            Summon('m_fly', From, Dir * 150, Dir, 600, 0, 14);
+          end);
+        Add('cheer');
       end;
   end;
 end;
@@ -961,7 +1448,7 @@ begin
       if not (Assigned(FOnRevenge) and FOnRevenge()) then
       begin
         Add('charge');
-        Add(Pick(['fire', 'beam', 'kick', 'punch']));
+        Add(Pick(['fire', 'beam', 'kick', 'punch', 'kicks', 'bigface', 'fire2']));
       end;
     end;
   Go;
@@ -1061,6 +1548,7 @@ begin
   NecoSetShown(AValue);
   if not AValue then
   begin
+    FMinions.Clear;
     // Some na hora, mesmo no meio de uma aparição (e desfaz a pegadinha).
     FPressed := False;
     FHeld := False;
@@ -1105,25 +1593,49 @@ begin
   // cima, em vez de a Neco encolher numa animação e crescer na outra.
   Result := 1;
   A := Anim('idle');
-  if (A <> nil) and (A.FloorY > Height) and (Height > 0) then
-    Result := Height / A.FloorY;
+  if (A <> nil) and (A.FloorY > FloorLine) and (FloorLine > 0) then
+    Result := FloorLine / A.FloorY;
 end;
 
-function TNecoStage.ActorRect: TRectF;
-var
-  A: TNecoAnim;
-  Sc, SS, L: Single;
+function TNecoStage.FloorLine: Single;
 begin
-  A := FPlay.Anim;
-  if A = nil then
-    Exit(TRectF.Empty);
-  Sc := RefScale;
-  // Virada para a esquerda, o desenho é espelhado em torno dos pés.
-  if FFace >= 0 then
-    L := FX - A.AnchorX * Sc
+  if (FFloor > 0) and (FFloor < Height) then
+    Result := FFloor
   else
-    L := FX - (A.W - A.AnchorX) * Sc;
-  Result := TRectF.Create(L, Height - A.FloorY * Sc, L + A.W * Sc, Height + (A.H - A.FloorY) * Sc);
+    Result := Height;
+end;
+
+procedure TNecoStage.SetFloor(AValue: Single);
+begin
+  if SameValue(FFloor, AValue, 0.01) then
+    Exit;
+  FFloor := AValue;
+  Repaint;
+end;
+
+function TNecoStage.AnimRect(A: TNecoAnim; AX: Single; AFace: Integer; ALift: Single;
+  out AScale: Single): TRectF;
+var
+  Sc, SS, L, Feet: Single;
+begin
+  Sc := RefScale;
+  if A.Deep > 0 then
+  begin
+    // Grande demais para a faixa: desce até a base do palco (a barra de favoritos) e,
+    // se ainda não couber, encolhe.
+    if (A.Deep = 1) and (A.H * Sc > Height) and (A.H > 0) then
+      Sc := Height / A.H;
+    Feet := Height - (A.H - A.FloorY) * Sc;
+  end
+  else
+    Feet := FloorLine;
+  Feet := Feet - ALift;
+  // Virada para a esquerda, o desenho é espelhado em torno dos pés.
+  if AFace >= 0 then
+    L := AX - A.AnchorX * Sc
+  else
+    L := AX - (A.W - A.AnchorX) * Sc;
+  Result := TRectF.Create(L, Feet - A.FloorY * Sc, L + A.W * Sc, Feet + (A.H - A.FloorY) * Sc);
   // Alinha ao pixel físico: sem isso o pixel art fica tremido.
   if Scene <> nil then
     SS := Scene.GetSceneScale
@@ -1132,6 +1644,16 @@ begin
   if SS <= 0 then
     SS := 1;
   Result.Offset(Round(Result.Left * SS) / SS - Result.Left, Round(Result.Top * SS) / SS - Result.Top);
+  AScale := Sc;
+end;
+
+function TNecoStage.ActorRect: TRectF;
+var
+  Sc: Single;
+begin
+  if FPlay.Anim = nil then
+    Exit(TRectF.Empty);
+  Result := AnimRect(FPlay.Anim, FX, FFace, 0, Sc);
 end;
 
 function TNecoStage.HitActor(const APoint: TPointF): Boolean;
@@ -1153,6 +1675,7 @@ var
   Changed: Boolean;
   Lazy: Boolean;
   Move: TProc<Single>;
+  Hit: TProc;
 begin
   T := FClock.ElapsedMilliseconds;
   Dt := Min(T - FLastMs, 250);
@@ -1203,7 +1726,9 @@ begin
 
   if FPlay.Anim = nil then
     Exit;
-  Changed := False;
+  Changed := FMinions.Count > 0;
+  if Changed then
+    TickMinions(Dt);
 
   if FInStep and not FHeld then
   begin
@@ -1263,6 +1788,15 @@ begin
   if FInStep and not FHeld then
   begin
     FStepMs := FStepMs + Dt;
+    if Assigned(FStep.OnHit) and (FStepMs >= FStep.HitMs) then
+    begin
+      Hit := FStep.OnHit;
+      FStep.OnHit := nil;
+      Hit();
+      // O acerto pode ter interrompido o roteiro.
+      if not FInStep then
+        Exit;
+    end;
     if FStep.MinMs > 0 then
     begin
       if FStepMs >= FStep.MinMs then
@@ -1282,44 +1816,68 @@ begin
     Repaint;
 end;
 
-procedure TNecoStage.Paint;
+procedure TNecoStage.DrawActor(AAnim: TNecoAnim; ACell: Integer; AX: Single; AFace: Integer;
+  ALift: Single);
 var
   R: TRectF;
   SS, Sc, Cx: Single;
   Exact: Boolean;
-  C: Integer;
   St: TCanvasSaveState;
 begin
-  if not FActive or not GShown or (FPlay.Anim = nil) or (FPlay.Anim.Sheet = nil) then
+  if (AAnim = nil) or (AAnim.Sheet = nil) or (ACell < 0) then
     Exit;
-  if Assigned(FCanAnimate) and not FCanAnimate() then
-    Exit;
-  C := FPlay.Cell;
-  if C < 0 then
-    Exit;
-  R := ActorRect;
+  R := AnimRect(AAnim, AX, AFace, ALift, Sc);
   if Scene <> nil then
     SS := Scene.GetSceneScale
   else
     SS := 1;
+  if SS <= 0 then
+    SS := 1;
   // Escala inteira em pixel físico: vizinho mais próximo (nítido). Senão, bilinear.
-  Sc := RefScale * SS;
+  Sc := Sc * SS;
   Exact := Abs(Sc - Round(Sc)) < 0.01;
-  if FFace >= 0 then
-    Canvas.DrawBitmap(FPlay.Anim.Sheet, FPlay.Anim.SourceRect(C), R, AbsoluteOpacity, Exact)
+  if AFace >= 0 then
+    Canvas.DrawBitmap(AAnim.Sheet, AAnim.SourceRect(ACell), R, AbsoluteOpacity, Exact)
   else
   begin
-    // Espelha em torno do centro do retângulo (que já foi posto do lado certo dos pés).
     Cx := (R.Left + R.Right) / 2;
     St := Canvas.SaveState;
     try
       Canvas.MultiplyMatrix(TMatrix.CreateTranslation(-Cx, 0) * TMatrix.CreateScaling(-1, 1) *
         TMatrix.CreateTranslation(Cx, 0));
-      Canvas.DrawBitmap(FPlay.Anim.Sheet, FPlay.Anim.SourceRect(C), R, AbsoluteOpacity, Exact);
+      Canvas.DrawBitmap(AAnim.Sheet, AAnim.SourceRect(ACell), R, AbsoluteOpacity, Exact);
     finally
       Canvas.RestoreState(St);
     end;
   end;
+end;
+
+procedure TNecoStage.Paint;
+var
+  I: Integer;
+  M: TNecoMinion;
+  Lift, Period: Single;
+begin
+  if not FActive or not GShown or (FPlay.Anim = nil) or (FPlay.Anim.Sheet = nil) then
+    Exit;
+  if Assigned(FCanAnimate) and not FCanAnimate() then
+    Exit;
+  // As invocadas ficam atrás dela.
+  for I := 0 to FMinions.Count - 1 do
+  begin
+    M := FMinions[I];
+    if M.DelayMs > 0 then
+      Continue;
+    Lift := 0;
+    if M.HopH > 0 then
+    begin
+      // Um arco por passada da animação (o pulo do sprite casa com o do motor).
+      Period := Max(200, SumInt(M.Play.Anim.StepMs));
+      Lift := M.HopH * RefScale * Abs(Sin(Pi * Frac(M.AgeMs / Period)));
+    end;
+    DrawActor(M.Play.Anim, M.Play.Cell, M.X, M.Face, Lift);
+  end;
+  DrawActor(FPlay.Anim, FPlay.Cell, FX, FFace, 0);
 end;
 
 { TNecoSprite }

@@ -57,6 +57,17 @@ VOLUME = 0.6        # os sons do jogo são altos para um navegador
 #           mudo     sem os sons da sequência
 #           saida=N  depois das passadas do laço, segue no quadro N (em vez de terminar)
 #           inicio=N começa no quadro N (sequência com ramos: o golpe que erra e o que acerta)
+#           efeito=(dx, dy) desenha junto os efeitos que o jogo cria (o fogo, o raio), na
+#                    posição do jogo mais (dx, dy) px; (0, 0) = exatamente como no jogo
+#           quadros=[i, ...] toca só esses quadros, nessa ordem (ignora os saltos do jogo)
+#           ms=N     cada quadro dura N ms (no lugar do tempo do jogo)
+#           efeito_sempre  com efeito: o quadro cria o efeito toda vez que aparece (laço)
+#           efeito_pula={seq: N} com efeito: pula os N primeiros quadros daquele efeito
+#           teto=N   corta o que passar de N px acima dos pés (efeito alto que a faixa
+#                    cortaria de qualquer jeito: a folha fica menor)
+#           efeito_json=(arquivo, N) no lugar dos efeitos do jogo, desenha os quadros do json
+#                    (Sprites/mbaacc/<arquivo>) a partir do quadro N do corpo; as imagens têm
+#                    x/y 0..255 alinhados ao quadro 256x256 da Neco e podem passar dele
 ANIMS = {
     'idle':   ('zip', 'nek00', [0, 1, 2, 3, 4, 3, 2, 1], 150, True),    # parada, respirando
     'hop':    ('zip', 'nek14', [6, 7, 8, 9, 10, 11, 12, 13], 90, True),  # carregando página
@@ -90,8 +101,8 @@ ANIMS = {
     'getup':    ('seq', 21, {}),                   # levanta do chão
     'victory':  ('seq', 52, {'vezes': 2}),         # vitória, braços abertos
     'dance2':   ('seq', 419, {}),                  # dança do jogo
-    'beam':     ('seq', 90, {}),                   # raio dos olhos
-    'fire':     ('seq', 112, {}),                  # cospe fogo
+    'beam':     ('seq', 90, {'efeito_json': ('laser/laser.json', 1)}),  # laser pelos olhos
+    'fire':     ('seq', 112, {'efeito': (0, 0)}),  # cospe fogo
     'crab':     ('seq', 712, {'vezes': 8}),        # come caranguejo
     'phone':    ('seq', 410, {'vezes': 3}),        # fala no telefone
     'loaf':     ('seq', 706, {'vezes': 3}),        # bolinha de gato se debatendo
@@ -110,6 +121,29 @@ ANIMS = {
     'hooray':   ('seq', 715, {'vezes': 3}),        # festeja e cai
     'nap':      ('seq', 13, {'repete': True}),     # dorme agachada (rabo mexendo)
     'lookback': ('seq', 770, {}),                  # olha para trás
+    # Especiais (com os efeitos do jogo montados junto)
+    'roll':     ('seq', 80, {'efeito': (0, 0)}),   # Nyampsey Roll: gira num tornado
+    'fire2':    ('seq', 150, {'efeito': (0, 0)}),  # labareda comprida (22A)
+    'bigface':  ('seq', 168, {'efeito': (0, 0)}),  # cabeçona da Neco (shield bunker)
+    'kicks':    ('seq', 174, {'efeito': (0, 0)}),  # rajada de patinhas (623C)
+    'dive':     ('seq', 109, {}),                  # mergulha no chão e volta
+    'divein':   ('seq', 109, {'quadros': list(range(7))}),      # mergulha (some no chão)
+    'diveout':  ('seq', 109, {'quadros': list(range(7, 15))}),  # sai do chão
+    'catpunch': ('seq', 193, {}),                  # soco de gato 3
+    # Invocações: ela chama, e as outras Necos (TNecoStage.Summon) fazem o resto
+    'summon':   ('seq', 152, {}),                  # "chegou a vez de vocês!" + continência
+    'phoneex':  ('seq', 412, {}),                  # telefone: chama reforço
+    'callfly':  ('seq', 120, {}),                  # chama o gato voador
+    # As Necos invocadas (sem som: quem fala é ela)
+    'm_run':    ('seq', 420, {'mudo': True, 'inicio': 0, 'vezes': 3}),  # Neco correndo
+    'm_rocket': ('seq', 154, {'mudo': True, 'efeito': (0, 0), 'quadros': [1, 2], 'repete': True,
+                              'efeito_sempre': True}),  # Neco-foguete, com o fogo no pé
+    'm_fly':    ('seq', 153, {'mudo': True, 'quadros': list(range(10)), 'ms': 60,
+                              'repete': True}),  # Neco pulando (o motor faz o arco)
+    'm_pop':    ('seq', 125, {'mudo': True}),      # Neco que brota do chão e festeja
+    'm_earth':  ('seq', 422, {'efeito': (0, 0), 'efeito_pula': {424: 4}, 'teto': 140}),  # Archetype: Earth e a luz
+    'm_shadow': ('seq', 417, {'mudo': True}),      # pano-fantasma voando
+    'm_giant':  ('seq', 204, {}),                  # Neco gigante (com o grito)
 }
 
 
@@ -181,6 +215,43 @@ def linear(seq, vezes, repete, inicio=0, saida=None):
         else:
             break
     return passos, volta
+
+
+# Efeitos: o desenho passa do quadro de 256 px, então as animações com efeito são montadas
+# numa tela maior, com a mesma folga em volta (os pés ficam em ANCORA_X + FOLGA, CHAO + FOLGA).
+FOLGA = 256
+# Origem de cada arquivo de imagem do jogo no quadro de 256 px: os da Neco nos pés, os do
+# effect.cg comum no meio.
+ORIGEM = {0: (ANCORA_X, CHAO), 1: (128, 128)}
+
+
+def aditivo(im):
+    """Desenho aditivo do jogo (mistura 2) como transparência: o preto some e o brilho vira
+    opacidade, o que dá o mesmo resultado sobre um fundo escuro e fica bom no claro."""
+    px = im.load()
+    out = Image.new('RGBA', im.size, (0, 0, 0, 0))
+    po = out.load()
+    for y in range(im.height):
+        for x in range(im.width):
+            r, g, b, a = px[x, y]
+            m = max(r, g, b)
+            if m and a:
+                po[x, y] = (r * 255 // m, g * 255 // m, b * 255 // m, m * a // 255)
+    return out
+
+
+def imagem(f, cache={}):
+    """A imagem do quadro (com o deslocamento próprio do quadro), ou None."""
+    caminho = f.get('png')
+    if not caminho or not os.path.exists(os.path.join(MBAACC, caminho)):
+        return None
+    chave = (caminho, tuple(f.get('mistura') or ()))
+    if chave not in cache:
+        im = Image.open(os.path.join(MBAACC, caminho)).convert('RGBA')
+        if (f.get('mistura') or [0])[0] == 2:
+            im = aditivo(im)
+        cache[chave] = im
+    return cache[chave]
 
 
 def recorte(ims):
@@ -272,41 +343,116 @@ def folha(cels):
 def anim_zip(z, prefixo, idx, ms, repete):
     ims = quadros_zip(z, prefixo, idx)
     passos = list(range(len(ims)))
-    return ims, passos, [ms] * len(ims), (0 if repete else -1), repete, ''
+    return ims, passos, [ms] * len(ims), (0 if repete else -1), repete, '', 0
 
 
 def anim_seq(seqs, sons, n, op):
+    """Devolve (imagens, passos, ms, volta, repete, sons, folga)."""
     seq = seqs[n]
     repete = op.get('repete', False)
-    passos_q, volta = linear(seq, op.get('vezes', 1), repete, op.get('inicio', 0), op.get('saida'))
+    if 'quadros' in op:
+        passos_q, volta = list(op['quadros']), (0 if repete else -1)
+    else:
+        passos_q, volta = linear(seq, op.get('vezes', 1), repete, op.get('inicio', 0), op.get('saida'))
     q = seq['quadros']
+
+    # Linha do tempo do corpo: (início em ms, duração, quadro)
+    corpo, t = [], 0
+    for i in passos_q:
+        d = op.get('ms') or max(17, int(q[i].get('ms') or 17))
+        corpo.append((t, d, i))
+        t += d
+    total = t
+
+    # Efeitos criados pelo corpo (só na primeira vez que o quadro aparece)
+    efeitos = []
+    if 'efeito' in op:
+        ajx, ajy = op['efeito']
+        vistos = set()
+        for t0, d, i in corpo:
+            for e in q[i].get('efeitos') or []:
+                if (i in vistos and not op.get('efeito_sempre')) or e['seq'] not in seqs:
+                    continue
+                es = seqs[e['seq']]
+                eq = es['quadros']
+                ex, ey = (e['params'] + [0, 0])[:2]
+                tt = t0
+                pula = op.get('efeito_pula', {}).get(e['seq'], 0)
+                for k in linear(es, 1, False)[0]:
+                    if k < pula:
+                        continue
+                    ed = max(17, int(eq[k].get('ms') or 17))
+                    if tt >= total:
+                        break
+                    efeitos.append((tt, min(ed, total - tt), eq[k], ex + ajx, ey + ajy))
+                    tt += ed
+            vistos.add(i)
+    largura = 256
+    if 'efeito_json' in op:
+        arq, quadro_corpo = op['efeito_json']
+        with open(os.path.join(MBAACC, arq), encoding='utf-8') as fj:
+            ej = json.load(fj)
+        largura = max(largura, ej['tamanho'][0])
+        tt = next(c[0] for c in corpo if c[2] == quadro_corpo)
+        for fq in ej['quadros']:
+            if tt >= total:
+                break
+            ed = max(17, int(fq.get('ms') or 17))
+            efeitos.append((tt, min(ed, total - tt), dict(fq, alinhado=True), 0, 0))
+            tt += ed
+    folga = FOLGA if efeitos else 0
+
+    # Cortes: onde muda o quadro do corpo ou o do efeito
+    cortes = sorted({c[0] for c in corpo} | {e[0] for e in efeitos} | {e[0] + e[1] for e in efeitos if e[0] + e[1] < total})
     cache, ims, passos, ms, txt = {}, [], [], [], []
-    for p, i in enumerate(passos_q):
+    ci = 0
+    for k, c0 in enumerate(cortes):
+        c1 = cortes[k + 1] if k + 1 < len(cortes) else total
+        while ci + 1 < len(corpo) and corpo[ci + 1][0] <= c0:
+            ci += 1
+        t0, d, i = corpo[ci]
         f = q[i]
-        ms.append(max(17, int(f.get('ms') or 17)))
-        caminho = f.get('png')
-        if not caminho or not os.path.exists(os.path.join(MBAACC, caminho)):
-            passos.append(-1)
-        else:
-            dx, dy = (f.get('deslocamento') or [0, 4])
-            chave = (caminho, dx, dy)
-            if chave not in cache:
-                im = Image.open(os.path.join(MBAACC, caminho)).convert('RGBA')
-                if (dx, dy) != (0, 4):
-                    im2 = Image.new('RGBA', im.size, (0, 0, 0, 0))
-                    im2.paste(im, (dx, dy - 4))
-                    im = im2
+        ef = next((e for e in efeitos if e[0] <= c0 < e[0] + e[1]), None)
+        dx, dy = (f.get('deslocamento') or [0, 4])
+        chave = (f.get('png'), dx, dy, ef and ef[2].get('png'), ef and tuple(ef[2].get('deslocamento') or ()))
+        if chave not in cache:
+            base = imagem(f)
+            efim = ef and imagem(ef[2])
+            if base is None and efim is None:
+                cache[chave] = -1
+            else:
+                tela = Image.new('RGBA', (largura + 2 * folga, 256 + 2 * folga), (0, 0, 0, 0))
+                if base is not None:
+                    tela.alpha_composite(base, (folga + dx, folga + dy - 4))
+                if efim is not None and ef[2].get('alinhado'):
+                    tela.alpha_composite(efim, (folga, folga))
+                elif efim is not None:
+                    ox, oy = ORIGEM.get(ef[2].get('camada', 0), ORIGEM[0])
+                    edx, edy = (ef[2].get('deslocamento') or [0, 4])
+                    tela.alpha_composite(efim, (folga + ANCORA_X - ox + ef[3] + edx,
+                                                folga + CHAO - oy + ef[4] + edy - 4))
                 cache[chave] = len(ims)
-                ims.append(im)
-            passos.append(cache[chave])
+                ims.append(tela)
+        passos.append(cache[chave])
+        ms.append(c1 - c0)
+        p = len(passos) - 1
+        novos = []
+        if c0 == t0:
+            novos.append(f)
+        if ef is not None and ef[0] == c0:
+            novos.append(ef[2])
         if not op.get('mudo'):
-            vozes = [sons.nome(s['wav']) for s in f.get('sons') or [] if s.get('tipo') == 'voz' and s.get('wav')]
-            efeitos = [sons.nome(s['wav']) for s in f.get('sons') or [] if s.get('tipo') != 'voz' and s.get('wav')]
-            if vozes:
-                txt.append(f'{p}:V:' + '/'.join(dict.fromkeys(vozes)))
-            for e in dict.fromkeys(efeitos):
-                txt.append(f'{p}:E:{e}')
-    return ims, passos, ms, volta, repete, ';'.join(txt)
+            for g in novos:
+                vozes = [sons.nome(x['wav']) for x in g.get('sons') or [] if x.get('tipo') == 'voz' and x.get('wav')]
+                efs = [sons.nome(x['wav']) for x in g.get('sons') or [] if x.get('tipo') != 'voz' and x.get('wav')]
+                if vozes:
+                    txt.append(f'{p}:V:' + '/'.join(dict.fromkeys(vozes)))
+                for e in dict.fromkeys(efs):
+                    txt.append(f'{p}:E:{e}')
+    if volta >= 0:
+        # O laço volta para o passo do corpo: acha o trecho que começa nele.
+        volta = next(k for k, c0 in enumerate(cortes) if c0 == corpo[volta][0])
+    return ims, passos, ms, volta, repete, ';'.join(txt), folga
 
 
 def main():
@@ -319,23 +465,25 @@ def main():
     previa = []
     for nome, d in ANIMS.items():
         if d[0] == 'zip':
-            ims, passos, ms, volta, repete, txt = anim_zip(z, *d[1:])
+            ims, passos, ms, volta, repete, txt, folga = anim_zip(z, *d[1:])
         else:
-            ims, passos, ms, volta, repete, txt = anim_seq(seqs, sons, d[1], d[2])
+            ims, passos, ms, volta, repete, txt, folga = anim_seq(seqs, sons, d[1], d[2])
         if not ims:
             print(f'{nome}: sem imagem, ficou de fora')
             continue
         l, t, r, b = recorte(ims)
+        if d[0] == 'seq' and 'teto' in d[2]:
+            t = max(t, CHAO + folga - d[2]['teto'])
         cels = [im.crop((l, t, r, b)) for im in ims]
         fo, cols = folha(cels)
         res = 'NECO_' + nome.upper()
         entradas.append(entrada_res(res, png(fo)))
         indice.append('|'.join(str(x) for x in (
-            nome, res, len(cels), r - l, b - t, ANCORA_X - l, CHAO - t, cols, int(repete),
+            nome, res, len(cels), r - l, b - t, ANCORA_X + folga - l, CHAO + folga - t, cols, int(repete),
             ','.join(map(str, passos)), ','.join(map(str, ms)), volta, txt)))
         previa.append((nome, fo))
         print(f'{nome:9s} {len(cels):3d} células {len(passos):3d} passos {sum(ms):6d} ms  '
-              f'{r - l}x{b - t}  pés em ({ANCORA_X - l},{CHAO - t})  sons: {txt.count(":") // 2}')
+              f'{r - l}x{b - t}  pés em ({ANCORA_X + folga - l},{CHAO + folga - t})  sons: {txt.count(":") // 2}')
     indice += sons.linhas
     entradas.insert(1, entrada_res('NECO_INDEX', ('\r\n'.join(indice) + '\r\n').encode('utf-8')))
     entradas += sons.entradas

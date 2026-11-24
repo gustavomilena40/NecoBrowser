@@ -54,6 +54,7 @@ type
     // Pegadinhas da Neco (ver "A Neco apronta", no fim da unit).
     FPrankTab: TNecoTab;      // aba que ela está carregando (o layout não mexe nela)
     FGuardTab: TNecoTab;      // aba que ela não deixa fechar
+    FLaserTab: TNecoTab;      // aba que o usuário fechou e ela vai destruir com o laser
     FMinGuard: Boolean;       // ela está segurando o minimizar
     FLastPrankMs: UInt64;
     // Janela que ela arremessou, voando até o outro monitor.
@@ -82,6 +83,7 @@ type
     FMenu: TPopup;
     FMenuBox: TRectangle;
     FMenuY: Single; // onde entra a próxima linha do menu
+    FMenuParent: TFmxObject; // onde as linhas entram (nil = FMenuBox; o catálogo rola)
     // menu de contexto da aba: a aba e as janelas oferecidas (o menu as guarda até o clique)
     FMenuTab: TNecoTab;
     FMenuWindows: TArray<TFormMain>;
@@ -225,7 +227,9 @@ type
     procedure UserNewTab;
     function PrankAllowed(AChanceNormal, AChanceChaos: Integer): Boolean;
     procedure PrankCarryTab(ATab: TNecoTab; ADest: Integer);
-    function PrankGuardClose(ATab: TNecoTab): Boolean;
+    function PrankGuardClose(ATab: TNecoTab; AForce: Boolean = False): Boolean;
+    function PrankLaserClose(ATab: TNecoTab; AForce: Boolean = False): Boolean;
+    function TabPrank(AKind: Integer): Boolean;
     procedure PrankThrowTab(ATab: TNecoTab);
     procedure ThrowTabAway(ATab: TNecoTab);
     procedure StartFlight(const ATo: TRect; AOrigin: TFormMain);
@@ -234,6 +238,9 @@ type
     function NecoPrank(AForce: Boolean): Boolean;
     function NecoRevenge: Boolean;
     procedure OpenNecoMenu;
+    procedure PlaceStage;
+    procedure OpenNecoCatalog;
+    procedure AddMenuHeader(const AText: string);
     procedure NecoMenuAction(AAction: Integer);
     procedure TabChanged(Sender: TObject; AChange: TNecoTabChange);
     procedure TabNewWindow(Sender: TObject; const AUrl: string);
@@ -369,6 +376,9 @@ const
   CMenuShortcuts = 12;
   CMenuTabToWindow = 100; // + índice em FMenuWindows
   CMenuNeco = 200;        // + ação do menu da Neco (NecoMenuAction)
+  CNecoMenuEvent = 100;   // NecoMenuAction: + índice da aparição (catálogo)
+  CNecoMenuAnim = 200;    // NecoMenuAction: + índice da animação (catálogo)
+  CNecoMenuTab = 180;     // NecoMenuAction: + pegadinha com as abas (TabPrank)
   // Intervalo mínimo entre pegadinhas, por nível de bagunça (comportada não apronta).
   CPrankGapMs: array[0..2] of Cardinal = (0, 90000, 25000);
   CFlightMs = 650;        // voo da janela arremessada
@@ -789,9 +799,10 @@ begin
   FBtnClose.HoverIconColor := TAlphaColors.White;
 
   // A Neco por cima de tudo na faixa; não recebe clique (as abas continuam clicáveis).
+  // O palco cobre a faixa e a barra de endereço: os pés ficam na base da faixa (Floor), e
+  // as animações grandes descem até a barra de favoritos. Posição em PlaceStage.
   FStage := TNecoStage.Create(Self);
-  FStage.Parent := FTabStrip;
-  FStage.Align := TAlignLayout.Contents;
+  FStage.Parent := Self;
   FStage.CanAnimate :=
     function: Boolean
     begin
@@ -901,6 +912,22 @@ begin
   FBtnNewTab.SetBounds(X + 6, CTabTop + (CTabHeight - FBtnNewTab.Height) / 2,
     FBtnNewTab.Width, FBtnNewTab.Height);
   FStage.SeatX := Right - CNecoSeatWidth / 2;
+  PlaceStage;
+end;
+
+procedure TFormMain.PlaceStage;
+var
+  H: Single;
+begin
+  if FStage = nil then
+    Exit;
+  FStage.Visible := FTabStrip.Visible;
+  H := FTabStrip.Height;
+  if FToolbar.Visible then
+    H := H + FToolbar.Height;
+  // Mesmo X da faixa: as coordenadas do palco valem para as abas também.
+  FStage.SetBounds(FTabStrip.Position.X, FTabStrip.Position.Y, FTabStrip.Width, H);
+  FStage.Floor := FTabStrip.Height;
   FStage.BringToFront;
 end;
 
@@ -1246,8 +1273,16 @@ begin
   if (FGuardTab <> nil) and (T = FGuardTab) then
     // Insistiu: fecha, e ela leva um tapa e sai voando.
     FStage.Knock(1 - 2 * Random(2))
+  else if (FLaserTab <> nil) and (T = FLaserTab) then
+  begin
+    // Com pressa: fecha já, sem esperar o laser.
+    FLaserTab := nil;
+    FStage.Interrupt;
+  end
   else if PrankGuardClose(T) then
-    Exit; // primeiro clique: ela corre e segura a aba
+    Exit // primeiro clique: ela corre e segura a aba
+  else if PrankLaserClose(T) then
+    Exit; // ela destrói a aba com o laser (a aba fecha no acerto)
   // O X é filho da aba: liberar aqui dentro derrubaria o botão no meio do próprio clique.
   TThread.ForceQueue(nil,
     procedure
@@ -2095,6 +2130,7 @@ begin
   end;
   NecoFrameSetFullScreen(Self, Full);
   Realign;
+  PlaceStage;
   LayoutEngine;
   if FActive <> nil then
     FActive.Engine.Focus;
@@ -3129,6 +3165,20 @@ begin
     C.Free;
   end;
   FMenuY := 4;
+  FMenuParent := nil;
+end;
+
+procedure TFormMain.AddMenuHeader(const AText: string);
+var
+  L: TLabel;
+  P: TFmxObject;
+begin
+  P := FMenuParent;
+  if P = nil then
+    P := FMenuBox;
+  L := NecoNewLabel(Self, P, AText, 12, Palette.TextMuted);
+  L.SetBounds(16, FMenuY + 6, CMenuWidth - 32, 20);
+  FMenuY := FMenuY + 28;
 end;
 
 procedure TFormMain.AddMenuRow(ATag: Integer; const AIcon, AText, ARight: string;
@@ -3139,8 +3189,11 @@ var
   L: TLabel;
 begin
   R := TRectangle.Create(Self);
-  R.Parent := FMenuBox;
-  R.SetBounds(4, FMenuY, CMenuWidth - 8, CMenuRowHeight);
+  if FMenuParent <> nil then
+    R.Parent := FMenuParent
+  else
+    R.Parent := FMenuBox;
+  R.SetBounds(4, FMenuY, CMenuWidth - 8 - 12 * Ord(FMenuParent <> nil), CMenuRowHeight);
   R.XRadius := 6;
   R.YRadius := 6;
   R.Stroke.Kind := TBrushKind.None;
@@ -3609,9 +3662,9 @@ begin
   FStage.Go;
 end;
 
-function TFormMain.PrankGuardClose(ATab: TNecoTab): Boolean;
+function TFormMain.PrankGuardClose(ATab: TNecoTab; AForce: Boolean): Boolean;
 begin
-  Result := (ATab.Button <> nil) and PrankAllowed(12, 35);
+  Result := (ATab.Button <> nil) and (AForce or PrankAllowed(12, 35));
   if not Result then
     Exit;
   // Corre até a aba e segura: o próximo clique no X fecha (e ela leva o tapa).
@@ -3628,6 +3681,106 @@ begin
       FGuardTab := nil;
     end);
   FStage.Add('point');
+  FStage.Go;
+end;
+
+function TFormMain.PrankLaserClose(ATab: TNecoTab; AForce: Boolean): Boolean;
+const
+  CMinDist = 40;  // mais perto que isso o laser sai por trás da aba
+var
+  TX, X, S, D, Reach, L, R: Single;
+  Dir: Integer;
+
+  function Fits(AX: Single): Boolean;
+  begin
+    Result := (AX >= L) and (AX <= R);
+  end;
+
+begin
+  Result := False;
+  if (ATab.Button = nil) or not FStage.Active then
+    Exit;
+  TX := ATab.Button.Position.X + ATab.Button.Width / 2;
+  Reach := FStage.BeamReach;
+  L := 8;
+  R := FStage.SeatX + 16; // o mesmo limite do andar dela (depois vêm os botões da janela)
+  X := FStage.ActorX;
+  D := Abs(TX - X);
+  if (D >= CMinDist) and (D <= Reach * 0.95) then
+    S := X // já está na linha de tiro: só vira e atira
+  else
+  begin
+    // Um ponto de onde o feixe atravessa a aba: do lado em que ela está, senão do outro.
+    D := Reach * 0.8;
+    if X <= TX then
+      S := TX - D
+    else
+      S := TX + D;
+    if not Fits(S) then
+    begin
+      S := 2 * TX - S;
+      if not Fits(S) then
+      begin
+        // A faixa é curta para o feixe: o canto com mais espaço.
+        if TX - L > R - TX then
+          S := L
+        else
+          S := R;
+        if Abs(TX - S) < CMinDist then
+          Exit;
+      end;
+    end;
+  end;
+  if not AForce and not PrankAllowed(30, 60) then
+    Exit;
+  Result := True;
+  if TX >= S then
+    Dir := 1
+  else
+    Dir := -1;
+  FLaserTab := ATab;
+  FStage.Cleanup :=
+    procedure
+    begin
+      // Desfeita (clique nela, aba arrastada...): o usuário mandou fechar, então fecha.
+      if (FLaserTab = ATab) and not FShuttingDown then
+      begin
+        FLaserTab := nil;
+        TThread.ForceQueue(nil,
+          procedure
+          begin
+            if not FShuttingDown and (FTabs.IndexOf(ATab) >= 0) then
+              CloseTab(ATab);
+          end);
+      end;
+    end;
+  FStage.BringToFront; // o feixe passa por cima das abas
+  if Abs(S - X) > 150 then
+    FStage.AddDive(S) // longe: mergulha e sai no ponto de tiro
+  else if Abs(S - X) > 2 then
+    FStage.AddGoto(S, True);
+  // O laser sai aos 317 ms e termina de crescer por volta dos 420: é aí que a aba some.
+  FStage.AddAttack('beam', Dir, 430,
+    procedure
+    begin
+      if FLaserTab <> ATab then
+        Exit;
+      FLaserTab := nil;
+      // Fechar mexe nos botões da faixa: fora do tique da Neco.
+      TThread.ForceQueue(nil,
+        procedure
+        begin
+          if not FShuttingDown and (FTabs.IndexOf(ATab) >= 0) then
+            CloseTab(ATab);
+        end);
+    end);
+  case Random(4) of
+    0: FStage.Add('victory');
+    1: FStage.Add('salute');
+    2: FStage.Add('point');
+  else
+    FStage.Add('kiai');
+  end;
   FStage.Go;
 end;
 
@@ -3713,7 +3866,13 @@ end;
 
 procedure TFormMain.PrankTabGone(ATab: TNecoTab);
 begin
-  // A aba vai sair da janela: a pegadinha com ela acaba aqui.
+  // A aba vai sair da janela: a pegadinha com ela acaba aqui. (A do laser já está saindo:
+  // o Cleanup não precisa fechá-la de novo.)
+  if FLaserTab = ATab then
+  begin
+    FLaserTab := nil;
+    FStage.Interrupt;
+  end;
   if (ATab = FPrankTab) or (ATab = FGuardTab) then
     FStage.Interrupt;
   if FPrankTab = ATab then
@@ -3724,10 +3883,7 @@ end;
 
 function TFormMain.NecoPrank(AForce: Boolean): Boolean;
 var
-  T: TNecoTab;
-  Others: TArray<TNecoTab>;
-  I, Dest, R: Integer;
-  X: Single;
+  R: Integer;
 begin
   Result := False;
   if FShuttingDown or FFull or (FTabs.Count < 2) then
@@ -3743,59 +3899,108 @@ begin
   R := Random(100);
   if (NecoChaos = 2) and (FTabs.Count >= 3) and (R < 20) and
     (AForce or (NecoSystemIdleMs >= 4000)) then
-  begin
-    // Arremessa uma aba (nunca a que está aberta) para outra janela, no outro monitor.
-    Others := nil;
-    for T in FTabs do
-      if T <> FActive then
-        Others := Others + [T];
-    PrankThrowTab(Others[Random(Length(Others))]);
-  end
+    TabPrank(3)
   else if R < 60 then
-  begin
-    // Leva uma aba para outro lugar.
-    T := FTabs[Random(FTabs.Count)];
-    I := FTabs.IndexOf(T);
-    Dest := Random(FTabs.Count - 1);
-    if Dest >= I then
-      Inc(Dest);
-    PrankCarryTab(T, Dest);
-  end
+    TabPrank(0)
   else if R < 82 then
-  begin
-    // Se joga em cima de uma aba e tira um cochilo ali.
-    T := FTabs[Random(FTabs.Count)];
-    if T.Button = nil then
-      Exit;
-    X := T.Button.Position.X + T.Button.Width / 2;
-    FStage.AddGoto(X, True);
-    FStage.Add('flop');
-    FStage.Add('nap', 4000 + Random(4000));
-    FStage.Add('getup');
-    FStage.Go;
-  end
+    TabPrank(1)
   else
-  begin
-    // Chuta uma aba, que troca de lugar com a vizinha da esquerda.
-    I := 1 + Random(FTabs.Count - 1);
-    T := FTabs[I];
-    if T.Button = nil then
-      Exit;
-    FStage.AddGoto(T.Button.Position.X + 12, False);
-    FStage.Add('kick', 0,
-      procedure
-      var
-        J: Integer;
+    TabPrank(2);
+  Result := True;
+end;
+
+function TFormMain.TabPrank(AKind: Integer): Boolean;
+var
+  T: TNecoTab;
+  Others: TArray<TNecoTab>;
+  I, Dest: Integer;
+  X: Single;
+begin
+  // 0 leva uma aba para outro lugar; 1 cochila em cima de uma; 2 chuta uma (troca com a
+  // vizinha); 3 arremessa uma para outra janela; 4 segura uma para não fechar; 5 destrói
+  // uma com o laser (fecha de verdade). Sem sorteio de chance: quem chama já decidiu.
+  Result := False;
+  if FShuttingDown or FFull or not FStage.Active or (FTabs.Count = 0) then
+    Exit;
+  if (AKind in [0, 2, 3]) and (FTabs.Count < 2) then
+    Exit;
+  case AKind of
+    0:
       begin
-        J := FTabs.IndexOf(T);
-        if J >= 1 then
-        begin
-          FTabs.Move(J, J - 1);
-          LayoutTabStrip;
-        end;
-      end);
-    FStage.Add('victory');
-    FStage.Go;
+        T := FTabs[Random(FTabs.Count)];
+        I := FTabs.IndexOf(T);
+        Dest := Random(FTabs.Count - 1);
+        if Dest >= I then
+          Inc(Dest);
+        PrankCarryTab(T, Dest);
+      end;
+    1:
+      begin
+        // Se joga em cima de uma aba e tira um cochilo ali.
+        T := FTabs[Random(FTabs.Count)];
+        if T.Button = nil then
+          Exit;
+        X := T.Button.Position.X + T.Button.Width / 2;
+        FStage.AddGoto(X, True);
+        FStage.Add('flop');
+        FStage.Add('nap', 4000 + Random(4000));
+        FStage.Add('getup');
+        FStage.Go;
+      end;
+    2:
+      begin
+        // Chuta uma aba, que troca de lugar com a vizinha da esquerda.
+        I := 1 + Random(FTabs.Count - 1);
+        T := FTabs[I];
+        if T.Button = nil then
+          Exit;
+        FStage.AddGoto(T.Button.Position.X + 12, False);
+        FStage.Add('kick', 0,
+          procedure
+          var
+            J: Integer;
+          begin
+            J := FTabs.IndexOf(T);
+            if J >= 1 then
+            begin
+              FTabs.Move(J, J - 1);
+              LayoutTabStrip;
+            end;
+          end);
+        FStage.Add('victory');
+        FStage.Go;
+      end;
+    3:
+      begin
+        // Arremessa uma aba (nunca a que está aberta) para outra janela, no outro monitor.
+        Others := nil;
+        for T in FTabs do
+          if T <> FActive then
+            Others := Others + [T];
+        if Length(Others) = 0 then
+          Exit;
+        PrankThrowTab(Others[Random(Length(Others))]);
+      end;
+    4:
+      begin
+        // A aberta: é a que o usuário vai tentar fechar.
+        if FActive = nil then
+          Exit;
+        Exit(PrankGuardClose(FActive, True));
+      end;
+    5:
+      begin
+        // Uma que não está aberta (se houver), para não perder a página da frente.
+        Others := nil;
+        for T in FTabs do
+          if T <> FActive then
+            Others := Others + [T];
+        if Length(Others) = 0 then
+          Others := [FActive];
+        Exit(PrankLaserClose(Others[Random(Length(Others))], True));
+      end;
+  else
+    Exit;
   end;
   Result := True;
 end;
@@ -3840,6 +4045,57 @@ begin
       AddMenuRow(CMenuNeco + 6, ICO_AJUSTES, 'Sons desligados', 'ligar', Palette.TextMuted, False);
     AddMenuRow(CMenuNeco + 7, ICO_AJUSTES, 'Bagunça: ' + CChaosName[NecoChaos], 'trocar',
       Palette.Text, False);
+    AddMenuRow(CMenuNeco + 8, ICO_ESTRELA, 'Todas as animações...', '', Palette.Accent, False);
+  finally
+    FMenuBox.EndUpdate;
+  end;
+  OpenMenu;
+end;
+
+procedure TFormMain.OpenNecoCatalog;
+var
+  SB: TVertScrollBox;
+  Names: TArray<string>;
+  I: Integer;
+  H: Single;
+begin
+  HideMenu;
+  HideSuggestions;
+  Names := NecoAnimNames;
+  FMenuBox.BeginUpdate;
+  try
+    ClearMenu;
+    SB := TVertScrollBox.Create(Self);
+    SB.Parent := FMenuBox;
+    SB.ShowScrollBars := True;
+    FMenuParent := SB;
+    FMenuY := 0;
+    AddMenuHeader('COM AS ABAS');
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 0, ICO_CHEVRONS, 'Levar uma aba para outro lugar', '',
+      Palette.Text, False);
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 1, ICO_LUA, 'Cochilar em cima de uma aba', '',
+      Palette.Text, False);
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 2, ICO_CHEVRONS, 'Chutar uma aba (troca de lugar)', '',
+      Palette.Text, False);
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 3, ICO_JANELA_RESTAURAR, 'Esconder uma aba',
+      'outra janela', Palette.Text, False);
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 4, ICO_ESCUDO, 'Segurar a aba aberta', 'tente fechar',
+      Palette.Text, False);
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 5, ICO_FECHAR, 'Destruir uma aba com o laser',
+      'fecha a aba', Palette.Text, False);
+    AddMenuHeader('APARIÇÕES (com tudo o que ela faz junto)');
+    for I := 0 to NecoEventCount - 1 do
+      AddMenuRow(CMenuNeco + CNecoMenuEvent + I, ICO_ESTRELA, NecoEventLabel(I), '',
+        Palette.Text, False);
+    AddMenuHeader('ANIMAÇÕES SOLTAS');
+    for I := 0 to High(Names) do
+      if I < 100 then
+        AddMenuRow(CMenuNeco + CNecoMenuAnim + I, ICO_SETA, NecoAnimLabel(Names[I]), Names[I],
+          Palette.Text, False);
+    // Cabe na janela: o resto rola.
+    H := Min(FMenuY + 4, Max(200, ClientHeight - 90));
+    SB.SetBounds(0, 4, CMenuWidth, H - 4);
+    FMenuY := H;
   finally
     FMenuBox.EndUpdate;
   end;
@@ -3847,8 +4103,30 @@ begin
 end;
 
 procedure TFormMain.NecoMenuAction(AAction: Integer);
+var
+  Names: TArray<string>;
 begin
+  if AAction >= CNecoMenuAnim then
+  begin
+    Names := NecoAnimNames;
+    if AAction - CNecoMenuAnim <= High(Names) then
+      FStage.PlayAnim(Names[AAction - CNecoMenuAnim]);
+    Exit;
+  end;
+  if AAction >= CNecoMenuTab then
+  begin
+    FStage.Interrupt;
+    if not TabPrank(AAction - CNecoMenuTab) then
+      FStage.Perform('lookback'); // não deu (abas de menos, faixa curta...)
+    Exit;
+  end;
+  if AAction >= CNecoMenuEvent then
+  begin
+    FStage.PlayEvent(AAction - CNecoMenuEvent);
+    Exit;
+  end;
   case AAction of
+    8: OpenNecoCatalog;
     0..4:
       begin
         FStage.Interrupt;
