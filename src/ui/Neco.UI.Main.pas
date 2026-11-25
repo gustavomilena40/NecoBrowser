@@ -56,6 +56,9 @@ type
     FGuardTab: TNecoTab;      // aba que ela não deixa fechar
     FLaserTab: TNecoTab;      // aba que o usuário fechou e ela vai destruir com o laser
     FMinGuard: Boolean;       // ela está segurando o minimizar
+    FPullTimer: TTimer;       // vê se o mouse chegou perto dela (puxão do mouse)
+    FMouseNear: Boolean;
+    FGameMode: Boolean;       // a corrida da Neco aberta pelo menu dela, por cima da página
     FLastPrankMs: UInt64;
     // Janela que ela arremessou, voando até o outro monitor.
     FFlight: TTimer;
@@ -230,6 +233,10 @@ type
     function PrankGuardClose(ATab: TNecoTab; AForce: Boolean = False): Boolean;
     function PrankLaserClose(ATab: TNecoTab; AForce: Boolean = False): Boolean;
     function TabPrank(AKind: Integer): Boolean;
+    procedure PrankPullMouse;
+    procedure PrankFakeClose;
+    procedure PullTick(Sender: TObject);
+    procedure CloseGame(Sender: TObject);
     procedure PrankThrowTab(ATab: TNecoTab);
     procedure ThrowTabAway(ATab: TNecoTab);
     procedure StartFlight(const ATo: TRect; AOrigin: TFormMain);
@@ -350,6 +357,7 @@ var
 implementation
 
 uses
+  {$IFDEF MSWINDOWS}Winapi.Windows,{$ENDIF}
   System.IOUtils, System.Math,
   Neco.Core.Url, Neco.Core.Trace, Neco.Core.Favicons, Neco.Engine.Factory,
   Neco.UI.DefaultBrowser;
@@ -743,6 +751,9 @@ begin
   FProgressTimer.Enabled := False;
   FProgressTimer.Interval := 120;
   FProgressTimer.OnTimer := ProgressTick;
+  FPullTimer := TTimer.Create(Self);
+  FPullTimer.Interval := 150;
+  FPullTimer.OnTimer := PullTick;
 
   FBody := TLayout.Create(Self);
   FBody.Parent := Self;
@@ -759,6 +770,7 @@ begin
   FErrorView.Align := TAlignLayout.Contents;
   FErrorView.Visible := False;
   FErrorView.OnRetry := ErrorRetry;
+  FErrorView.OnCloseGame := CloseGame;
 
   BuildPanels;
 end;
@@ -1308,6 +1320,12 @@ begin
   end;
   if PrankAllowed(8, 25) then
   begin
+    // Metade das vezes ela finge que fecha a janela; na outra, segura o minimizar.
+    if Random(2) = 0 then
+    begin
+      PrankFakeClose;
+      Exit;
+    end;
     // Ela segura a janela um pouco antes de deixar minimizar.
     FMinGuard := True;
     FStage.Cleanup :=
@@ -2189,8 +2207,15 @@ procedure TFormMain.UpdatePageMessage;
 var
   Show: Boolean;
 begin
-  Show := (FActive <> nil) and FActive.HasErrorPage;
-  if Show then
+  Show := FGameMode or ((FActive <> nil) and FActive.HasErrorPage);
+  if FGameMode then
+  begin
+    if not FErrorView.Visible or not FErrorView.GameOnly then
+      FErrorView.PrepareGame;
+    FErrorView.Visible := True;
+    FErrorView.BringToFront;
+  end
+  else if Show then
   begin
     FErrorView.Prepare(FActive.NavError, FActive.AttemptUrl, FActive.Error);
     FErrorView.Visible := True;
@@ -3522,6 +3547,13 @@ begin
   // Antes do inherited: o FMX entrega a tecla ao controle com foco primeiro
   // e consome o Tab (inclusive Ctrl+Tab) para trocar o foco.
   // Esc com o menu da seta aberto: fecha o menu (a janela dele não recebe teclas).
+  if (Key = vkEscape) and FGameMode and not ((FMenu <> nil) and FMenu.IsOpen) then
+  begin
+    CloseGame(nil);
+    Key := 0;
+    KeyChar := #0;
+    Exit;
+  end;
   if (Key = vkEscape) and (FMenu <> nil) and FMenu.IsOpen then
   begin
     HideMenu;
@@ -3530,6 +3562,14 @@ begin
     Exit;
   end;
   if (Key <> 0) and HandleShortcut(Key, Shift) then
+  begin
+    Key := 0;
+    KeyChar := #0;
+    Exit;
+  end;
+  // Página sem internet: espaço/seta para cima é do joguinho (se o foco não está num campo).
+  if (Shift * [ssCtrl, ssAlt] = []) and ((Focused = nil) or not (Focused.GetObject is TCustomEdit)) and
+    FErrorView.GameKey(Key, KeyChar) then
   begin
     Key := 0;
     KeyChar := #0;
@@ -3759,8 +3799,9 @@ begin
     FStage.AddDive(S) // longe: mergulha e sai no ponto de tiro
   else if Abs(S - X) > 2 then
     FStage.AddGoto(S, True);
-  // O laser sai aos 317 ms e termina de crescer por volta dos 420: é aí que a aba some.
-  FStage.AddAttack('beam', Dir, 430,
+  // O brilho do olho aparece aos 317 ms, o feixe sai aos 416 e chega ao comprimento todo
+  // aos 482: é aí que a aba some.
+  FStage.AddAttack('beam', Dir, 485,
     procedure
     begin
       if FLaserTab <> ATab then
@@ -3900,7 +3941,13 @@ begin
   if (NecoChaos = 2) and (FTabs.Count >= 3) and (R < 20) and
     (AForce or (NecoSystemIdleMs >= 4000)) then
     TabPrank(3)
-  else if R < 60 then
+  else if (R < 30) and TabPrank(8) then
+    // Necos descendo a página (precisa de uma página aberta)
+  else if (NecoChaos = 2) and (R < 37) then
+    TabPrank(7)
+  else if (NecoChaos = 2) and (R < 40) then
+    TabPrank(6)
+  else if R < 65 then
     TabPrank(0)
   else if R < 82 then
     TabPrank(1)
@@ -3918,7 +3965,9 @@ var
 begin
   // 0 leva uma aba para outro lugar; 1 cochila em cima de uma; 2 chuta uma (troca com a
   // vizinha); 3 arremessa uma para outra janela; 4 segura uma para não fechar; 5 destrói
-  // uma com o laser (fecha de verdade). Sem sorteio de chance: quem chama já decidiu.
+  // uma com o laser (fecha de verdade); 6 abre o Rick Roll numa aba nova; 7 duplica uma aba;
+  // 8 Necos descem a página; 9 puxa o mouse; 10 finge que fecha a janela (e minimiza).
+  // Sem sorteio de chance: quem chama já decidiu.
   Result := False;
   if FShuttingDown or FFull or not FStage.Active or (FTabs.Count = 0) then
     Exit;
@@ -3999,10 +4048,183 @@ begin
           Others := [FActive];
         Exit(PrankLaserClose(Others[Random(Length(Others))], True));
       end;
+    6:
+      begin
+        // Corre até o "+", soca e abre o Rick Roll numa aba nova (nenhuma página se perde).
+        FStage.AddRunTo(FBtnNewTab.Position.X + FBtnNewTab.Width / 2);
+        FStage.Add('punch', 0,
+          procedure
+          begin
+            TThread.ForceQueue(nil,
+              procedure
+              begin
+                if not FShuttingDown then
+                  NewTab('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+              end);
+          end);
+        FStage.Add('taunt');
+        FStage.Go;
+      end;
+    7:
+      begin
+        // Chama as Necos e a aba ganha cópias, ao lado dela e no fundo.
+        Others := nil;
+        for T in FTabs do
+          if (T.Button <> nil) and (T.Url <> '') then
+            Others := Others + [T];
+        if (Length(Others) = 0) or (FTabs.Count >= 14) then
+          Exit;
+        T := Others[Random(Length(Others))];
+        FStage.AddGoto(T.Button.Position.X + T.Button.Width / 2, True);
+        FStage.AddAttack('summon', 0, 180,
+          procedure
+          var
+            K, N: Integer;
+          begin
+            if NecoChaos = 2 then
+              N := 2
+            else
+              N := 1;
+            TThread.ForceQueue(nil,
+              procedure
+              var
+                J: Integer;
+              begin
+                if FShuttingDown then
+                  Exit;
+                for J := 1 to N do
+                begin
+                  K := FTabs.IndexOf(T);
+                  if K < 0 then
+                    Exit;
+                  NewTab(T.Url, False, K + 1);
+                end;
+              end);
+          end);
+        FStage.Add('victory');
+        FStage.Go;
+      end;
+    8:
+      begin
+        // Necos caindo por cima da página aberta (script na própria página).
+        if (FActive = nil) or FActive.HasErrorPage or (FActive.Url = '') or
+          FActive.Url.StartsWith('about:') then
+          Exit;
+        T := FActive;
+        FStage.AddAttack('summon', 0, 180,
+          procedure
+          begin
+            TThread.ForceQueue(nil,
+              procedure
+              var
+                Js: string;
+              begin
+                if FShuttingDown or (FTabs.IndexOf(T) < 0) then
+                  Exit;
+                Js := NecoRainScript(8 + Random(8));
+                if Js <> '' then
+                  T.Engine.ExecuteScript(Js);
+              end);
+          end);
+        FStage.Add('point');
+        FStage.Go;
+      end;
+    9:
+      PrankPullMouse;
+    10:
+      PrankFakeClose;
   else
     Exit;
   end;
   Result := True;
+end;
+
+procedure TFormMain.PrankFakeClose;
+begin
+  // Corre até o X da janela, "aperta", ri da sua cara e minimiza (nunca fecha de verdade).
+  // Clicar no minimizar de novo no meio: minimiza na hora (e ela leva o tapa).
+  FMinGuard := True;
+  FStage.Cleanup :=
+    procedure
+    begin
+      FMinGuard := False;
+    end;
+  FStage.AddRunTo(FBtnClose.Position.X + FBtnClose.Width / 2);
+  FStage.AddAttack('punch', 1, 0, nil);
+  FStage.Add('taunt', 0,
+    procedure
+    begin
+      FMinGuard := False;
+      TThread.ForceQueue(nil,
+        procedure
+        begin
+          if not FShuttingDown then
+            NecoFrameMinimize(Self);
+        end);
+    end);
+  FStage.Go;
+end;
+
+procedure TFormMain.PrankPullMouse;
+{$IFDEF MSWINDOWS}
+var
+  Start: TPoint;
+  X0, SS: Single;
+  Dir: Integer;
+begin
+  if not GetCursorPos(Start) then
+    Exit;
+  X0 := FStage.ActorX;
+  // Puxa para o lado com mais espaço.
+  if X0 > FStage.SeatX - 120 then
+    Dir := -1
+  else if X0 < 120 then
+    Dir := 1
+  else
+    Dir := 1 - 2 * Random(2);
+  if FStage.Scene <> nil then
+    SS := FStage.Scene.GetSceneScale
+  else
+    SS := 1;
+  FStage.Add('grab');
+  FStage.AddGoto(X0 + Dir * 80, False,
+    procedure(X: Single)
+    begin
+      // Botão apertado: o usuário está fazendo alguma coisa, larga o mouse.
+      if NecoKeyIsDown(vkLButton) or NecoKeyIsDown(vkRButton) then
+        Exit;
+      SetCursorPos(Start.X + Round((X - X0) * SS), Start.Y);
+    end);
+  FStage.Add('taunt');
+  FStage.Go;
+end;
+{$ELSE}
+begin
+end;
+{$ENDIF}
+
+procedure TFormMain.CloseGame(Sender: TObject);
+begin
+  if not FGameMode then
+    Exit;
+  FGameMode := False;
+  UpdatePageMessage;
+end;
+
+procedure TFormMain.PullTick(Sender: TObject);
+var
+  P: TPointF;
+  Near: Boolean;
+begin
+  // O mouse chegou perto dela (na faixa): às vezes, no Caos, ela agarra e puxa.
+  if FShuttingDown or not FStage.Visible or not FStage.Active then
+    Exit;
+  P := FStage.AbsoluteToLocal(ScreenToClient(Screen.MousePos));
+  Near := (P.Y >= 0) and (P.Y <= FTabStrip.Height) and (Abs(P.X - FStage.ActorX) < 26);
+  if Near and not FMouseNear and not FStage.Busy and not NecoKeyIsDown(vkLButton) and
+    PrankAllowed(0, 15) then
+    PrankPullMouse;
+  FMouseNear := Near;
 end;
 
 function TFormMain.NecoRevenge: Boolean;
@@ -4045,6 +4267,7 @@ begin
       AddMenuRow(CMenuNeco + 6, ICO_AJUSTES, 'Sons desligados', 'ligar', Palette.TextMuted, False);
     AddMenuRow(CMenuNeco + 7, ICO_AJUSTES, 'Bagunça: ' + CChaosName[NecoChaos], 'trocar',
       Palette.Text, False);
+    AddMenuRow(CMenuNeco + 9, ICO_ESTRELA, 'Jogar a corrida da Neco', '', Palette.Text, False);
     AddMenuRow(CMenuNeco + 8, ICO_ESTRELA, 'Todas as animações...', '', Palette.Accent, False);
   finally
     FMenuBox.EndUpdate;
@@ -4083,6 +4306,14 @@ begin
       Palette.Text, False);
     AddMenuRow(CMenuNeco + CNecoMenuTab + 5, ICO_FECHAR, 'Destruir uma aba com o laser',
       'fecha a aba', Palette.Text, False);
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 6, ICO_MAIS, 'Abrir um Rick Roll', 'aba nova',
+      Palette.Text, False);
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 7, ICO_MAIS, 'Duplicar uma aba', '', Palette.Text, False);
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 8, ICO_ESTRELA, 'Necos descendo a página', '',
+      Palette.Text, False);
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 9, ICO_SETA, 'Puxar o mouse', '', Palette.Text, False);
+    AddMenuRow(CMenuNeco + CNecoMenuTab + 10, ICO_JANELA_MINIMIZAR, 'Fingir que fecha a janela',
+      'minimiza', Palette.Text, False);
     AddMenuHeader('APARIÇÕES (com tudo o que ela faz junto)');
     for I := 0 to NecoEventCount - 1 do
       AddMenuRow(CMenuNeco + CNecoMenuEvent + I, ICO_ESTRELA, NecoEventLabel(I), '',
@@ -4127,6 +4358,11 @@ begin
   end;
   case AAction of
     8: OpenNecoCatalog;
+    9:
+      begin
+        FGameMode := True;
+        UpdatePageMessage;
+      end;
     0..4:
       begin
         FStage.Interrupt;

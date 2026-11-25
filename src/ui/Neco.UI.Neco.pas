@@ -43,6 +43,7 @@ type
     Cells, W, H, AnchorX, FloorY, Cols: Integer;
     Loop: Boolean;
     LoopTo: Integer;                 // passo para onde o laço volta
+    ResName: string;                 // recurso RCDATA da folha (PNG)
     Deep: Integer;                   // 0 = pés na faixa; 1 = desce até a base do palco e
                                      // encolhe para caber; 2 = desce, sem encolher
     Steps: TArray<Integer>;          // célula de cada passo (-1 = passo sem imagem)
@@ -208,6 +209,8 @@ type
       ADelayMs: Integer = 0; ALifeMs: Integer = 0; AHop: Single = 0);
     /// Mergulha no chão onde está e sai em AX.
     procedure AddDive(AX: Single);
+    /// Como AddGoto, mas pode ir além do assento (até os botões da janela).
+    procedure AddRunTo(AX: Single; ARun: Boolean = True);
     /// Some com as Necos invocadas.
     procedure ClearSummons;
     /// Catálogo (menu do botão direito): faz a aparição AIndex (0..NecoEventCount-1) agora.
@@ -285,6 +288,10 @@ function NecoEventLabel(AIndex: Integer): string;
 /// Nomes das animações carregadas, na ordem do gerador.
 function NecoAnimNames: TArray<string>;
 function NecoAnimLabel(const AName: string): string;
+/// Uma animação carregada (nil se não existe), para quem desenha a Neco por conta própria.
+function NecoAnim(const AName: string): TNecoAnim;
+/// Script que faz Necos caírem pela página (injetado no motor da aba). ACount Necos.
+function NecoRainScript(ACount: Integer): string;
 
 implementation
 
@@ -292,6 +299,7 @@ implementation
 
 uses
   {$IFDEF MSWINDOWS}Winapi.Windows, Winapi.MMSystem,{$ENDIF} System.Math, System.Math.Vectors,
+  System.NetEncoding,
   Neco.UI.Frame;
 
 const
@@ -503,6 +511,7 @@ begin
       A := TNecoAnim.Create;
       try
         A.Name := F[0];
+        A.ResName := F[1];
         if (A.Name = 'roll') or (A.Name = 'bigface') or (A.Name = 'm_giant') then
           A.Deep := 1
         else if A.Name = 'm_earth' then
@@ -741,9 +750,9 @@ end;
 
 function TNecoStage.BeamReach: Single;
 const
-  // Do pé até o ponto de impacto do laser, em px do sprite: impacto em x = 754 no
-  // Sprites/mbaacc/laser/laser.json, pés em x = 129 (o mesmo quadro de 256 px).
-  CBeamReachPx = 625;
+  // Do pé até a ponta do laser, em px do sprite: "alcance_px" do
+  // Sprites/mbaacc/laser/laser.json (laser real do jogo, montado por tools/laser_pat.py).
+  CBeamReachPx = 622;
 begin
   Result := CBeamReachPx * RefScale;
 end;
@@ -820,6 +829,26 @@ begin
   M.LifeMs := ALifeMs;
   M.HopH := AHop;
   FMinions.Add(M);
+end;
+
+procedure TNecoStage.AddRunTo(AX: Single; ARun: Boolean);
+var
+  S: TNecoStep;
+begin
+  S := Default(TNecoStep);
+  S.Move := nmGoto;
+  S.TargetX := EnsureRange(AX, 8, Max(8, Width - 8));
+  if ARun then
+  begin
+    S.Anim := 'run';
+    S.Speed := CRunSpeed;
+  end
+  else
+  begin
+    S.Anim := 'walk';
+    S.Speed := CWalkSpeed;
+  end;
+  Enqueue(S);
 end;
 
 procedure TNecoStage.AddDive(AX: Single);
@@ -1145,6 +1174,98 @@ begin
     if CLabels[I, 0] = AName then
       Exit(CLabels[I, 1]);
   Result := AName;
+end;
+
+function NecoAnim(const AName: string): TNecoAnim;
+begin
+  LoadSprites;
+  Result := Anim(AName);
+end;
+
+function NecoRainScript(ACount: Integer): string;
+const
+  CNames: array[0..2] of string = ('blown', 'm_fly', 'tumble');
+var
+  Parts: TStringList;
+  A: TNecoAnim;
+  RS: TResourceStream;
+  Bytes: TBytes;
+  B64: TBase64Encoding;
+  N, I: Integer;
+  Steps, Ms: string;
+begin
+  // Cada Neco é uma div com a folha de fundo; o script anda os passos com o tempo de cada
+  // um, como o TNecoPlayer, e faz a queda. Não recebe clique e some sozinho.
+  Result := '';
+  LoadSprites;
+  Parts := TStringList.Create;
+  B64 := TBase64Encoding.Create(0);
+  try
+    for N := 0 to High(CNames) do
+    begin
+      A := Anim(CNames[N]);
+      if (A = nil) or (A.Sheet = nil) then
+        Continue;
+      RS := ResourceStream(A.ResName);
+      if RS = nil then
+        Continue;
+      try
+        SetLength(Bytes, RS.Size);
+        if RS.Size > 0 then
+          RS.ReadBuffer(Bytes[0], RS.Size);
+      finally
+        RS.Free;
+      end;
+      Steps := '';
+      Ms := '';
+      for I := 0 to High(A.Steps) do
+      begin
+        if I > 0 then
+        begin
+          Steps := Steps + ',';
+          Ms := Ms + ',';
+        end;
+        Steps := Steps + IntToStr(A.Steps[I]);
+        Ms := Ms + IntToStr(A.StepMs[I]);
+      end;
+      Parts.Add(Format('{u:"data:image/png;base64,%s",w:%d,h:%d,c:%d,sw:%d,sh:%d,st:[%s],ms:[%s]}',
+        [B64.EncodeBytesToString(Bytes), A.W, A.H, A.Cols, A.Sheet.Width, A.Sheet.Height,
+        Steps, Ms]));
+    end;
+    if Parts.Count = 0 then
+      Exit;
+    Result := '(function(){var S=[' + string.Join(',', Parts.ToStringArray) + '];' +
+      'var N=' + IntToStr(EnsureRange(ACount, 1, 30)) + ',K=2;' +
+      'var host=document.createElement("div");' +
+      'host.style.cssText="position:fixed;left:0;top:0;width:100vw;height:100vh;' +
+        'pointer-events:none;z-index:2147483647;overflow:hidden";' +
+      '(document.body||document.documentElement).appendChild(host);' +
+      'var vw=innerWidth,vh=innerHeight,L=[];' +
+      'for(var i=0;i<N;i++){var a=S[Math.floor(Math.random()*S.length)];' +
+        'var d=document.createElement("div");' +
+        'd.style.cssText="position:absolute;left:0;top:0;width:"+a.w*K+"px;height:"+a.h*K+' +
+          '"px;background-image:url("+a.u+");background-size:"+a.sw*K+"px "+a.sh*K+' +
+          '"px;background-repeat:no-repeat;image-rendering:pixelated;will-change:transform";' +
+        'host.appendChild(d);' +
+        'L.push({d:d,a:a,x:Math.random()*(vw-a.w*K),y:-a.h*K,v:110+Math.random()*150,' +
+          'w:Math.random()*6.28,f:Math.random()<0.5?-1:1,t:-Math.random()*2500,k:0,m:0});}' +
+      'var last=performance.now();' +
+      'function tick(now){var dt=Math.min(100,now-last);last=now;var vivos=0;' +
+        'for(var j=0;j<L.length;j++){var n=L[j];if(n.y>vh){continue;}vivos++;n.t+=dt;' +
+          'if(n.t<0){n.d.style.display="none";continue;}n.d.style.display="";' +
+          'n.y+=n.v*dt/1000;n.w+=dt/400;n.m+=dt;' +
+          'while(n.m>=n.a.ms[n.k]){n.m-=n.a.ms[n.k];n.k=(n.k+1)%n.a.st.length;}' +
+          'var c=n.a.st[n.k];' +
+          'if(c<0){n.d.style.visibility="hidden";}else{n.d.style.visibility="";' +
+            'n.d.style.backgroundPosition=(-(c%n.a.c)*(n.a.w+2)*K)+"px "+' +
+              '(-Math.floor(c/n.a.c)*(n.a.h+2)*K)+"px";}' +
+          'n.d.style.transform="translate("+(n.x+Math.sin(n.w)*30)+"px,"+n.y+"px) scaleX("+n.f+")";}' +
+        'if(vivos>0)requestAnimationFrame(tick);else host.remove();}' +
+      'requestAnimationFrame(tick);})();';
+  finally
+    B64.Free;
+    Parts.Free;
+  end;
 end;
 
 procedure TNecoStage.PlayEvent(AIndex: Integer);
