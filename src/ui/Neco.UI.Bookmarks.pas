@@ -58,7 +58,7 @@ type
 implementation
 
 uses
-  Neco.Core.Favicons;
+  Neco.Core.Favicons, Neco.Mascot.Acts;
 
 { TNecoBookmarksPanel }
 
@@ -66,7 +66,7 @@ constructor TNecoBookmarksPanel.Create(AOwner: TComponent);
 begin
   CreatePanel(AOwner, 'Favoritos',
     'Nenhum favorito ainda. Clique na estrela da barra de endereço (ou Ctrl+D) e a Neco guarda a página.',
-    'turn');
+    naEmptyBookmarks);
 end;
 
 procedure TNecoBookmarksPanel.Rebuild;

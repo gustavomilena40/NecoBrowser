@@ -54,7 +54,7 @@ type
 implementation
 
 uses
-  Neco.Core.Url;
+  Neco.Core.Url, Neco.Mascot.Acts;
 
 const
   // Mais que isso pesa para montar e ninguém rola até lá: a busca acha o resto.
@@ -67,7 +67,7 @@ var
   Lupa: TPath;
 begin
   CreatePanel(AOwner, 'Histórico',
-    'Nada por aqui ainda. As páginas que você visitar aparecem nesta lista.', 'taunt');
+    'Nada por aqui ainda. As páginas que você visitar aparecem nesta lista.', naEmptyHistory);
 
   FBtnClear := AddHeaderButton(ICO_LIXEIRA, 'Limpar o histórico', ClearClick);
   FArmTimer := TTimer.Create(Self);

@@ -11,7 +11,8 @@ interface
 uses
   System.SysUtils, System.Classes, System.Types, System.UITypes,
   FMX.Types, FMX.Controls, FMX.Graphics, FMX.Objects, FMX.Layouts, FMX.StdCtrls,
-  Neco.Core.Url, Neco.Core.Settings, Neco.UI.Theme, Neco.UI.Neco, Neco.UI.SidePanel;
+  Neco.Core.Url, Neco.Core.Settings, Neco.UI.Theme, Neco.Mascot.Acts, Neco.Mascot.Character,
+  Neco.Mascot.Sprite, Neco.UI.SidePanel;
 
 type
   TNecoSettingsChange = (scSearch, scTheme, scBookmarkBar, scSession, scBlocker, scAutofill, scNeco,
@@ -51,7 +52,9 @@ type
     FPasswords: TNecoOptionRow;
     FNeco: TNecoOptionRow;
     FNecoSound: TNecoOptionRow;
-    FNecoChaos: array[0..2] of TNecoOptionRow;
+    FNecoChaos: array[0..2] of TNecoOptionRow;  // nível de bagunça
+    FNecoCharIds: TArray<string>;              // personagens que dá para escolher
+    FNecoChars: TArray<TNecoOptionRow>;        // uma linha por personagem (mesma ordem)
     FAutoUpdate: TNecoOptionRow;
     FDefaultBrowser: TNecoOptionRow;
     FNecoSprite: TNecoSprite;
@@ -220,8 +223,11 @@ var
   E: TNecoSearchEngine;
   T: TNecoTheme;
   Stage: TLayout;
+  Id: string;
+  Ch: TNecoCharacter;
+  I: Integer;
 begin
-  CreatePanel(AOwner, 'Configurações', '', '');
+  CreatePanel(AOwner, 'Configurações', '', naNone);
   FSettings := ASettings;
   FBlockedHosts := ABlockedHosts;
 
@@ -266,13 +272,30 @@ begin
   FAutoUpdate := Option(True, 'Atualizar automaticamente', 'procura versão nova ao abrir');
   {$ENDIF}
 
-  Section('Neco-Arc');
+  Section('Neco');
   {$IFDEF ANDROID}
   FNeco := Option(True, 'Mostrar a Neco', 'na barra de baixo, nos painéis e na página de erro');
   {$ELSE}
   FNeco := Option(True, 'Mostrar a Neco', 'na faixa de abas, nos painéis e na página de erro');
   {$ENDIF}
   FNecoSound := Option(True, 'Sons da Neco', 'vozes e barulhos do jogo');
+  // Qual Neco mora na faixa (as outras aparecem de visita). Só as que têm sprites no exe;
+  // com uma só, não há o que escolher.
+  for Id in NecoCharacterIds do
+  begin
+    Ch := NecoCharacter(Id);
+    if (Ch <> nil) and Ch.Available then
+      FNecoCharIds := FNecoCharIds + [Id];
+  end;
+  if Length(FNecoCharIds) > 1 then
+  begin
+    SetLength(FNecoChars, Length(FNecoCharIds));
+    for I := 0 to High(FNecoCharIds) do
+      FNecoChars[I] := Option(False, NecoCharacter(FNecoCharIds[I]).DisplayName,
+        'mora na faixa; as outras aparecem de visita');
+  end
+  else
+    FNecoCharIds := nil;
   FNecoChaos[0] := Option(False, 'Comportada', 'só aparições, de vez em quando');
   FNecoChaos[1] := Option(False, 'Bagunceira', 'aparece mais e às vezes apronta com as abas');
   FNecoChaos[2] := Option(False, 'Caos', 'apronta o tempo todo (clique nela para desfazer)');
@@ -284,7 +307,7 @@ begin
   FNecoSprite.Align := TAlignLayout.Client;
   FNecoSprite.Margins.Rect := TRectF.Create(0, 8, 0, 8);
   FNecoSprite.Scale := 2;
-  FNecoSprite.AnimName := 'dance';
+  FNecoSprite.Act := naShowcase;
   AppendRow(Stage);
 
   Refresh;
@@ -370,6 +393,12 @@ begin
       FSettings.NecoChaos := I;
       DoChanged(scNeco);
     end;
+  for I := 0 to High(FNecoChars) do
+    if (Sender = FNecoChars[I]) and not SameText(FSettings.NecoChar, FNecoCharIds[I]) then
+    begin
+      FSettings.NecoChar := FNecoCharIds[I];
+      DoChanged(scNeco); // o app troca a personagem ao vivo e grava
+    end;
   if Sender = FDefaultBrowser then
     DoChanged(scDefaultBrowser); // o form registra e abre a tela do Windows
   if Sender = FAutoUpdate then
@@ -391,6 +420,7 @@ var
   E: TNecoSearchEngine;
   T: TNecoTheme;
   I: Integer;
+  Found: Boolean;
 begin
   if FSettings = nil then
     Exit;
@@ -408,6 +438,15 @@ begin
   FNecoSound.Checked := FSettings.NecoSound;
   for I := 0 to High(FNecoChaos) do
     FNecoChaos[I].Checked := FSettings.NecoChaos = I;
+  // Id gravado que não existe: vale a primeira registrada (como em NecoCurrentCharacter).
+  Found := False;
+  for I := 0 to High(FNecoChars) do
+  begin
+    FNecoChars[I].Checked := SameText(FSettings.NecoChar, FNecoCharIds[I]);
+    Found := Found or FNecoChars[I].Checked;
+  end;
+  if not Found and (Length(FNecoChars) > 0) then
+    FNecoChars[0].Checked := True;
   if FAutoUpdate <> nil then
     FAutoUpdate.Checked := FSettings.AutoUpdate;
   FNecoSprite.Repaint;

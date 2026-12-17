@@ -32,6 +32,7 @@ type
     FNecoShown: Boolean;
     FNecoSound: Boolean;
     FNecoChaos: Integer;
+    FNecoChar: string;
     FFormAutofill: Boolean;
     FSavePasswords: Boolean;
     FShowBookmarkBar: Boolean;
@@ -68,6 +69,8 @@ type
     property NecoSound: Boolean read FNecoSound write FNecoSound;
     /// Bagunça da Neco: 0 comportada, 1 normal, 2 caos (padrão).
     property NecoChaos: Integer read FNecoChaos write FNecoChaos;
+    /// A personagem que mora na faixa de abas (Id do motor da Neco: 'aacc'...).
+    property NecoChar: string read FNecoChar write FNecoChar;
     /// O motor lembra o que foi digitado em formulários (nome, endereço...) e sugere de novo.
     property FormAutofill: Boolean read FFormAutofill write FFormAutofill;
     /// O motor oferece salvar senhas (guardadas cifradas no perfil do motor).
@@ -124,6 +127,7 @@ begin
   FNecoShown := True;
   FNecoSound := True;
   FNecoChaos := 2;
+  FNecoChar := 'aacc';
   FFormAutofill := True;
   FSavePasswords := True;
   FShowBookmarkBar := True;
@@ -318,6 +322,7 @@ begin
     O.AddPair('blocker', TJSONBool.Create(FBlockerEnabled));
     O.AddPair('neco', TJSONBool.Create(FNecoShown));
     O.AddPair('necoSound', TJSONBool.Create(FNecoSound));
+    O.AddPair('necoChar', FNecoChar);
     case FNecoChaos of
       0: O.AddPair('necoChaos', 'calm');
       1: O.AddPair('necoChaos', 'normal');
@@ -352,6 +357,9 @@ begin
     FBlockerEnabled := NecoJsonBool(O, 'blocker', True);
     FNecoShown := NecoJsonBool(O, 'neco', True);
     FNecoSound := NecoJsonBool(O, 'necoSound', True);
+    FNecoChar := NecoJsonStr(O, 'necoChar', 'aacc');
+    if FNecoChar = '' then
+      FNecoChar := 'aacc';
     if SameText(NecoJsonStr(O, 'necoChaos', ''), 'calm') then
       FNecoChaos := 0
     else if SameText(NecoJsonStr(O, 'necoChaos', ''), 'normal') then

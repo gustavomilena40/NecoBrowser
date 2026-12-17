@@ -175,7 +175,18 @@ $(PostBuildEvent)]]></PostBuildEvent>
         <DCCReference Include="src\ui\Neco.UI.Theme.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Tab.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Frame.pas"/>
-        <DCCReference Include="src\ui\Neco.UI.Neco.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.Sound.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.Anim.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.AnimLib.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.Config.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.Acts.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.Actor.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.Character.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.Char.AACC.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.Char.Chaos.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.Stage.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.Sprite.pas"/>
+        <DCCReference Include="src\mascot\Neco.Mascot.WebRain.pas"/>
         <DCCReference Include="src\ui\Neco.UI.SidePanel.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Downloads.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Bookmarks.pas"/>
@@ -185,6 +196,7 @@ $(PostBuildEvent)]]></PostBuildEvent>
         <DCCReference Include="src\ui\Neco.UI.History.pas"/>
         <DCCReference Include="src\ui\Neco.UI.DefaultBrowser.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Shortcuts.pas"/>
+        <DCCReference Include="src\ui\Neco.UI.NecoPanel.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Instance.pas"/>
         <DCCReference Include="src\ui\Neco.UI.App.pas"/>
         <DCCReference Include="src\ui\Neco.UI.Main.pas">

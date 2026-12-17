@@ -16,7 +16,7 @@ interface
 uses
   System.Classes, System.Types, System.UITypes, System.Generics.Collections,
   FMX.Types, FMX.Controls, FMX.Graphics, FMX.Objects, FMX.Layouts, FMX.StdCtrls,
-  Neco.UI.Theme, Neco.UI.Neco;
+  Neco.UI.Theme, Neco.Mascot.Acts, Neco.Mascot.Sprite;
 
 type
   TNecoSidePanel = class(TRectangle)
@@ -53,7 +53,8 @@ type
     /// Texto do estado vazio (ex.: busca sem resultado).
     property EmptyText: string read GetEmptyText write SetEmptyText;
   public
-    constructor CreatePanel(AOwner: TComponent; const ATitle, AEmptyText, AEmptyAnim: string);
+    constructor CreatePanel(AOwner: TComponent; const ATitle, AEmptyText: string;
+      AEmptyAct: TNecoAct);
     destructor Destroy; override;
     procedure Restyle; virtual;
     /// O X do cabeçalho foi clicado: o form esconde o painel.
@@ -64,8 +65,8 @@ implementation
 
 { TNecoSidePanel }
 
-constructor TNecoSidePanel.CreatePanel(AOwner: TComponent; const ATitle, AEmptyText,
-  AEmptyAnim: string);
+constructor TNecoSidePanel.CreatePanel(AOwner: TComponent; const ATitle, AEmptyText: string;
+  AEmptyAct: TNecoAct);
 begin
   inherited Create(AOwner);
   FRows := TList<TControl>.Create;
@@ -116,7 +117,7 @@ begin
   FEmptySprite.Align := TAlignLayout.Top;
   FEmptySprite.Height := 110;
   FEmptySprite.Scale := 2;
-  FEmptySprite.AnimName := AEmptyAnim;
+  FEmptySprite.Act := AEmptyAct;
   FEmptyText := NecoNewLabel(Self, FEmpty, AEmptyText, 13);
   FEmptyText.Align := TAlignLayout.Top;
   FEmptyText.Position.Y := 1000;

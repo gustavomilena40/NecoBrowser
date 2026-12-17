@@ -27,6 +27,9 @@ type
 
 implementation
 
+uses
+  Neco.Mascot.Acts;
+
 type
   TShortcutItem = record
     Keys: string; // teclas separadas por '+'; alternativas separadas por ' ou '; '' = título de grupo
@@ -78,7 +81,7 @@ const
 
 constructor TNecoShortcutsPanel.Create(AOwner: TComponent);
 begin
-  CreatePanel(AOwner, 'Atalhos do teclado', '', 'idle');
+  CreatePanel(AOwner, 'Atalhos do teclado', '', naEmpty);
   Restyle; // monta as linhas
 end;
 

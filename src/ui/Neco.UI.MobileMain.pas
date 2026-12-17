@@ -24,7 +24,8 @@ uses
   FMX.Types, FMX.Controls, FMX.Forms, FMX.Graphics, FMX.Objects, FMX.Layouts, FMX.StdCtrls,
   FMX.Edit,
   Neco.Core.Settings, Neco.Core.Blocklist, Neco.Core.Bookmarks, Neco.Core.History,
-  Neco.Engine.Intf, Neco.UI.Theme, Neco.UI.Tab, Neco.UI.Neco, Neco.UI.SidePanel,
+  Neco.Engine.Intf, Neco.UI.Theme, Neco.UI.Tab, Neco.Mascot.Acts, Neco.Mascot.Character,
+  Neco.Mascot.Stage, Neco.UI.SidePanel,
   Neco.UI.Downloads, Neco.UI.Bookmarks, Neco.UI.Settings, Neco.UI.ErrorView, Neco.UI.History,
   Neco.UI.Shortcuts, Neco.UI.App;
 
@@ -1568,7 +1569,7 @@ begin
     end;
   if FBookmarks.Toggle(FActive.DisplayTitle, U) then
   begin
-    FStage.Perform('turn');
+    FStage.Perform(naTurn);
     {$IFDEF ANDROID}
     NecoAndroidToast('Adicionado aos favoritos');
     {$ENDIF}
@@ -2286,7 +2287,7 @@ begin
         Exit;
       NecoApp.ClearHistory;
       FPanelHistory.Rebuild;
-      FStage.Perform('flip');
+      FStage.Perform(naFlip);
     end);
 end;
 
@@ -2423,6 +2424,7 @@ begin
     scNeco:
       begin
         FStage.SetShown(FSettings.NecoShown);
+        FStage.Character := NecoCurrentCharacter;
         Invalidate;
       end;
   end;

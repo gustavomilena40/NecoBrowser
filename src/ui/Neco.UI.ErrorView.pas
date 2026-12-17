@@ -17,7 +17,7 @@ uses
   System.SysUtils, System.Classes, System.Types, System.UITypes, System.Diagnostics,
   System.Generics.Collections,
   FMX.Types, FMX.Controls, FMX.Graphics, FMX.Objects, FMX.Layouts, FMX.StdCtrls,
-  Neco.Engine.Intf, Neco.UI.Theme, Neco.UI.Neco;
+  Neco.Engine.Intf, Neco.UI.Theme, Neco.Mascot.Anim, Neco.Mascot.Acts, Neco.Mascot.Sprite;
 
 type
   TNecoRunState = (rsIdle, rsPlay, rsOver);
@@ -37,7 +37,7 @@ type
     FBest: Integer;
     FOverMs: Double;
     procedure Tick(Sender: TObject);
-    procedure SetBody(const AName: string);
+    procedure SetBody(AAct: TNecoAct);
     procedure DrawAnim(const P: TNecoPlayer; AFootX, AFootY, AScale: Single);
     function Ground: Single;
   protected
@@ -88,7 +88,7 @@ type
 implementation
 
 uses
-  System.Math, Neco.Core.Url;
+  System.Math, Neco.Core.Url, Neco.Mascot.Config, Neco.Mascot.Character;
 
 
 function Darken(AColor: TAlphaColor; AFactor: Single): TAlphaColor;
@@ -191,7 +191,8 @@ end;
 
 procedure TNecoErrorView.Prepare(AError: TNecoNavError; const AUrl, AEngineMessage: string);
 var
-  Host, T, M, A: string;
+  Host, T, M: string;
+  A: TNecoAct;
   Game: Boolean;
 begin
   FGameOnly := False;
@@ -201,7 +202,7 @@ begin
     Host := AUrl;
   if AEngineMessage <> '' then
   begin
-    A := 'stretcher';
+    A := naOffline;
     T := 'A página não conseguiu abrir';
     M := AEngineMessage;
   end
@@ -209,14 +210,14 @@ begin
     case AError of
       neNotFound:
         begin
-          A := 'tumble';
+          A := naNotFound;
           T := 'A Neco tropeçou no endereço';
           M := Format('Não achamos o site %s. Confira se o endereço está escrito certo ' +
             '(ou se a internet está funcionando).', [Host]);
         end;
       neOffline:
         begin
-          A := 'stretcher';
+          A := naOffline;
           T := 'Sem internet';
           {$IFDEF ANDROID}
           M := 'A Neco foi parar na maca: o aparelho parece estar sem conexão. ' +
@@ -229,20 +230,20 @@ begin
       neCertificate:
         begin
           // Só no celular: no Windows o motor mostra a página dele.
-          A := 'stretcher';
+          A := naOffline;
           T := 'Conexão não é segura';
           M := Format('O certificado de %s não é válido. A Neco não abriu a página para ' +
             'proteger seus dados.', [Host]);
         end;
       neTimeout:
         begin
-          A := 'stretcher';
+          A := naOffline;
           T := 'O site demorou demais';
           M := Format('%s não respondeu a tempo. Pode ser o site ou a sua rede; ' +
             'tente de novo daqui a pouco.', [Host]);
         end;
     else
-      A := 'stretcher';
+      A := naOffline;
       T := 'Não foi possível conectar';
       M := Format('%s recusou ou derrubou a conexão. Tente de novo daqui a pouco.', [Host]);
     end;
@@ -258,12 +259,11 @@ begin
   FTitle.Text := T;
   FText.Text := M;
   // A maca é larga: escala 2. O tombo é pequeno: escala 3.
-  if A = 'tumble' then
+  if A = naNotFound then
     FSprite.Scale := 3
   else
     FSprite.Scale := 2;
-  if FSprite.AnimName <> A then
-    FSprite.AnimName := A;
+  FSprite.Act := A;
 end;
 
 procedure TNecoErrorView.PrepareGame;
@@ -289,6 +289,18 @@ end;
 
 { TNecoRunGame }
 
+function GameAnim(AAct: TNecoAct): TNecoAnim;
+var
+  C: TNecoCharacter;
+begin
+  // A personagem da faixa joga.
+  C := NecoCurrentCharacter;
+  if C = nil then
+    Result := nil
+  else
+    Result := C.ActAnim(AAct);
+end;
+
 const
   CGameScale = 2;       // a Neco em escala 2
   CBallScale = 1.5;
@@ -309,7 +321,7 @@ begin
   FTimer.Interval := 16;
   FTimer.Enabled := False;
   FTimer.OnTimer := Tick;
-  FBall.Start(NecoAnim('loaf'), False);
+  FBall.Start(GameAnim(naGameBall), False);
   Reset;
 end;
 
@@ -320,9 +332,9 @@ begin
   inherited;
 end;
 
-procedure TNecoRunGame.SetBody(const AName: string);
+procedure TNecoRunGame.SetBody(AAct: TNecoAct);
 begin
-  FBody.Start(NecoAnim(AName), False);
+  FBody.Start(GameAnim(AAct), False);
 end;
 
 procedure TNecoRunGame.Reset;
@@ -334,7 +346,7 @@ begin
   FDist := 0;
   FNext := 0;
   FBalls.Clear;
-  SetBody('idle');
+  SetBody(naGameStand);
   Repaint;
 end;
 
@@ -359,13 +371,13 @@ begin
         FDist := 0;
         FSpeed := CStartSpeed;
         FNext := Width * 0.6;
-        SetBody('run');
+        SetBody(naGameRun);
       end;
     rsPlay:
       if FY <= 0.5 then
       begin
         FVY := CJumpSpeed;
-        SetBody('m_fly');
+        SetBody(naGameJump);
       end;
     rsOver:
       // Um respiro antes de recomeçar: o clique que matou não recomeça sem querer.
@@ -422,7 +434,7 @@ begin
           begin
             FY := 0;
             FVY := 0;
-            SetBody('run');
+            SetBody(naGameRun);
           end;
         end;
         if (FBody.Anim <> nil) and FBody.Ended then
@@ -441,7 +453,7 @@ begin
           FNext := 260 + Random(320) + FSpeed * 0.35;
         end;
         // Batida: caixas encolhidas (o sprite tem sobra em volta).
-        A := NecoAnim('run');
+        A := GameAnim(naGameRun);
         B := FBall.Anim;
         if (A <> nil) and (B <> nil) then
         begin
@@ -458,7 +470,7 @@ begin
               FState := rsOver;
               FOverMs := 0;
               FBest := Max(FBest, Round(FDist / 10));
-              SetBody('blown');
+              SetBody(naGameOver);
               Break;
             end;
           end;

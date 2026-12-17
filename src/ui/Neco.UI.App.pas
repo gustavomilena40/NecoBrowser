@@ -151,8 +151,8 @@ function NecoArgsToUrl(const AArgs: TArray<string>; AEngine: TNecoSearchEngine):
 implementation
 
 uses
-  System.IOUtils, System.ZLib, System.Types,
-  Neco.Core.Trace, Neco.Engine.Factory, Neco.UI.Theme, Neco.UI.Neco,
+  System.IOUtils, System.ZLib, System.Types, System.UITypes,
+  Neco.Core.Trace, Neco.Engine.Factory, Neco.UI.Theme, Neco.Mascot.Config,
   Neco.UI.Frame, Neco.UI.Instance, Neco.UI.DefaultBrowser;
 
 function NecoCmdLineArgs: TArray<string>;
@@ -254,9 +254,21 @@ begin
   if FSessionOwner then
     NecoInstanceListen(FSettings.DataDir, OpenFromOtherProcess);
   NecoSetTheme(FSettings.Theme);
+  // O motor da Neco não conhece o navegador: o que ele precisa saber do sistema vem daqui.
+  NecoHost.SystemIdleMs :=
+    function: Cardinal
+    begin
+      Result := NecoSystemIdleMs;
+    end;
+  NecoHost.LeftButtonDown :=
+    function: Boolean
+    begin
+      Result := NecoKeyIsDown(vkLButton);
+    end;
   NecoSetShown(FSettings.NecoShown);
   NecoSetSound(FSettings.NecoSound);
   NecoSetChaos(FSettings.NecoChaos);
+  NecoSetCharacterId(FSettings.NecoChar);
 
   Cfg.WebDataDir := FSettings.WebDataDir;
   Cfg.DownloadsDir := FSettings.DownloadsDir;
@@ -496,6 +508,7 @@ begin
         NecoSetShown(FSettings.NecoShown);
         NecoSetSound(FSettings.NecoSound);
         NecoSetChaos(FSettings.NecoChaos);
+        NecoSetCharacterId(FSettings.NecoChar);
       end;
     scAutoUpdate:
       if FUpdateTimer <> nil then

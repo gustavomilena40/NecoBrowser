@@ -71,7 +71,7 @@ function NecoFormatBytes(ABytes: Int64): string;
 implementation
 
 uses
-  Neco.UI.Frame;
+  Neco.UI.Frame, Neco.Mascot.Acts;
 
 function NecoFormatBytes(ABytes: Int64): string;
 begin
@@ -280,7 +280,7 @@ end;
 
 constructor TNecoDownloadsPanel.Create(AOwner: TComponent);
 begin
-  CreatePanel(AOwner, 'Downloads', 'Nada baixado ainda. A Neco está de folga.', 'lazy');
+  CreatePanel(AOwner, 'Downloads', 'Nada baixado ainda. A Neco está de folga.', naEmptyLazy);
   FBtnClear := AddHeaderButton(ICO_LIXEIRA, 'Limpar os que já terminaram', ClearClick);
 end;
 

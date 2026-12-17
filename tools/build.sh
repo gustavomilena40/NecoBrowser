@@ -11,7 +11,7 @@ C=/c/Users/user02/.agent-bridge/skills/delphi-fmx-visual/compilar.py
 mkdir -p "$T"
 cd "$P" || exit 1
 python -I "$P/tools/bomcrlf.py" NecoBrowser.dpr NecoBrowser.dproj src/core/*.pas src/engine/*.pas \
-  src/ui/*.pas src/ui/*.fmx tests/CoreTests.dpr | grep -v " ok$"
+  src/mascot/*.pas src/ui/*.pas src/ui/*.fmx tests/CoreTests.dpr | grep -v " ok$"
 B64=(); [ -f "$T/base-win64.log" ] && B64=(--base "$T/base-win64.log")
 B32=(); [ -f "$T/base-win32.log" ] && B32=(--base "$T/base-win32.log")
 python -I -X utf8 $C NecoBrowser.dproj Win64 "$T/$1-win64" "${B64[@]}"; R64=$?
