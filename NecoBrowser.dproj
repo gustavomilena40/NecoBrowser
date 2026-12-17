@@ -58,10 +58,11 @@
         <Icon_MainIcon>$(BDS)\bin\delphi_PROJECTICON.ico</Icon_MainIcon>
         <SanitizedProjectName>NecoBrowser</SanitizedProjectName>
         <VerInfo_Locale>1046</VerInfo_Locale>
-        <VerInfo_Keys>CompanyName=;FileDescription=NecoBrowser;FileVersion=0.1.0.0;InternalName=NecoBrowser;LegalCopyright=;LegalTrademarks=;OriginalFilename=NecoBrowser.exe;ProductName=NecoBrowser;ProductVersion=0.1.0.0;Comments=</VerInfo_Keys>
+        <VerInfo_Keys>CompanyName=;FileDescription=NecoBrowser;FileVersion=1.0.2.0;InternalName=NecoBrowser;LegalCopyright=;LegalTrademarks=;OriginalFilename=NecoBrowser.exe;ProductName=NecoBrowser;ProductVersion=1.0.2.0;Comments=</VerInfo_Keys>
         <VerInfo_IncludeVerInfo>true</VerInfo_IncludeVerInfo>
-        <VerInfo_MinorVer>1</VerInfo_MinorVer>
-        <VerInfo_MajorVer>0</VerInfo_MajorVer>
+        <VerInfo_MinorVer>0</VerInfo_MinorVer>
+        <VerInfo_MajorVer>1</VerInfo_MajorVer>
+        <VerInfo_Release>2</VerInfo_Release>
         <PostBuildEvent><![CDATA[copy /Y "$(MSBuildProjectDirectory)\redist\$(Platform)\WebView2Loader.dll" "$(DCC_ExeOutput)\" >nul
 copy /Y "$(MSBuildProjectDirectory)\data\blocklist-hosts.txt" "$(DCC_ExeOutput)\" >nul
 $(PostBuildEvent)]]></PostBuildEvent>
